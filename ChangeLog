@@ -1,3 +1,12 @@
+Version 0.5.1
+-------------
+ - 68K instruction timing fixes
+ - Build improvements
+ - BIOS load/unload bugfix
+ - Improve 68K performance on macOS
+ - Datasheet-accurate RTC timing pulse and time set
+ - Update to latest jgz80
+
 Version 0.5.0
 -------------
  - Fix minor bugs in CD BIOS loading and extension detection
