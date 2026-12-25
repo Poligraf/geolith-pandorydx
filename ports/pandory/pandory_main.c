@@ -303,6 +303,27 @@ static int write_file(const char *path, const void *d, size_t n) {
     }
     return 1;
 }
+/* The 68000's clock is kept for each game: 24 MHz takes away slowdown the real machine has (Metal Slug 2) */
+static int cpu24;
+static void cpu_set(void) {
+    geo_set_div68k(!cpu24);
+    fprintf(stderr, "68000: %s\n", cpu24 ? "24 MHz (overclocked)" : "12 MHz (original)");
+}
+static void cpu_load(void) {
+    char p[512];
+    int v;
+    save_path(p, sizeof p, "cfg");
+    FILE *f = fopen(p, "r");
+    cpu24 = f && fscanf(f, "cpu=%d", &v) == 1 && v == 24;
+    if (f) fclose(f);
+    cpu_set();
+}
+static void cpu_save(void) {
+    char p[512];
+    save_path(p, sizeof p, "cfg");
+    if (cpu24) write_file(p, "cpu=24\n", 7);
+    else remove(p);
+}
 static void *sav_main(void *a) {
     char p[512];
     (void)a;
@@ -538,6 +559,7 @@ static int game_load(const char *path) {
     geo_mixer_set_callback(mixer_cb);
     geo_render_set_lines(PIC_Y, PIC_Y + PIC_H);
     sav_open();
+    cpu_load();
     geo_reset(1);
 
     geo_render_set_threaded(1);
@@ -685,8 +707,8 @@ static void list_key(int k) {
 }
 
 /* ---- menu ------------------------------------------------------------------------------------------------------- */
-enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_SCALE, I_SKIP, I_SYSTEM, I_REGION, I_BALL, I_RESET, I_LIST, I_QUIT, I_N };
-static int old_system, old_region;
+enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_SCALE, I_SKIP, I_CPU, I_SYSTEM, I_REGION, I_BALL, I_RESET, I_LIST, I_QUIT, I_N };
+static int old_system, old_region, old_cpu24;
 
 static void state_do(int save) {
     char p[512], m[64];
@@ -708,28 +730,33 @@ static void state_do(int save) {
 static void menu_open(void) {
     emu_pause();
     sav_check(0);
-    old_system = cfg.system; old_region = cfg.region;
+    old_system = cfg.system; old_region = cfg.region; old_cpu24 = cpu24;
     mode = M_MENU; sel = 0; status[0] = 0;
 }
-static void menu_close(void) {
+static void menu_keep(void) { /* what was changed in the menu */
     cfg_save();
+    if (cpu24 != old_cpu24) { cpu_save(); cpu_set(); old_cpu24 = cpu24; }
+}
+static void menu_close(void) {
+    menu_keep();
     if (old_system != cfg.system || old_region != cfg.region) { restart(game_path); return; }
     mode = M_GAME;
     emu_resume();
 }
 static void menu_draw(void) {
     char l[I_N][64];
-    static const char *names[I_N] = { "Resume", "Save state", "Load state", "", "", "", "", "", "", "Reset", "Games", "Quit" };
+    static const char *names[I_N] = { "Resume", "Save state", "Load state", "", "", "", "", "", "", "", "Reset", "Games", "Quit" };
     for (int i = 0; i < I_N; ++i) snprintf(l[i], sizeof l[i], "%s", names[i]);
     snprintf(l[I_SLOT], 64, "State slot: %d", cfg.slot);
     snprintf(l[I_SCALE], 64, "Picture: %s", scale_env >= 0 ? "set by GEOLITH_SCALE" : scale_names[cfg.scale]);
     snprintf(l[I_SKIP], 64, "Frame skip: %s", skip_env >= 0 ? "set by GEOLITH_FRAMESKIP" : cfg.frameskip ? "on" : "off");
+    snprintf(l[I_CPU], 64, "Game CPU: %s", cpu24 ? "24 MHz (less slowdown)" : "12 MHz (original)");
     snprintf(l[I_SYSTEM], 64, "Machine: %s%s", system_names[cfg.system], cfg.system != old_system ? " (restarts)" : "");
     snprintf(l[I_REGION], 64, "Region: %s%s", region_names[cfg.region], cfg.region != old_region ? " (restarts)" : "");
     snprintf(l[I_BALL], 64, "Trackball speed: %d%%%s", cfg.ball, ball_game ? "" : " (Irritating Maze)");
     screen_begin(1);
     text(12, 10, GREY, game_title);
-    for (int i = 0; i < I_N; ++i) textf(12, 30 + i * 13, i == sel ? YELLOW : WHITE, "%c %s", i == sel ? '>' : ' ', l[i]);
+    for (int i = 0; i < I_N; ++i) textf(12, 28 + i * 12, i == sel ? YELLOW : WHITE, "%c %s", i == sel ? '>' : ' ', l[i]);
     if (ticks < status_until) text(12, 186, YELLOW, status);
     text(12, 200, GREY, "Button 1: choose   Left Right: change");
     text(12, 211, GREY, "Start or Select: back to the game");
@@ -740,11 +767,12 @@ static void menu_key(int k) {
     if (k == K_UP) sel = (sel + I_N - 1) % I_N;
     if (k == K_DOWN) sel = (sel + 1) % I_N;
     if (k == K_CLOSE) { menu_close(); return; }
-    if (k == K_QUIT) { running = 0; return; }
+    if (k == K_QUIT) { menu_keep(); running = 0; return; }
     if (d) switch (sel) {
         case I_SLOT: cfg.slot = (cfg.slot + 10 + d) % 10; return;
         case I_SCALE: if (scale_env < 0) { cfg.scale = (cfg.scale + SCALE_MODES + d) % SCALE_MODES; display_place(); } return;
         case I_SKIP: cfg.frameskip = !cfg.frameskip; return;
+        case I_CPU: cpu24 = !cpu24; return;
         case I_SYSTEM: cfg.system = (cfg.system + 3 + d) % 3; return;
         case I_BALL: cfg.ball += d * 5; cfg.ball = cfg.ball < 5 ? 200 : cfg.ball > 200 ? 5 : cfg.ball; return;
         case I_REGION: cfg.region = (cfg.region + 4 + d) % 4; return;
@@ -754,8 +782,8 @@ static void menu_key(int k) {
         case I_SAVE: state_do(1); break;
         case I_LOAD: state_do(0); if (strstr(status, "loaded")) menu_close(); break;
         case I_RESET: geo_reset(1); menu_close(); break;
-        case I_LIST: cfg.system = old_system; cfg.region = old_region; cfg_save(); restart(NULL); break;
-        case I_QUIT: running = 0; break;
+        case I_LIST: cfg.system = old_system; cfg.region = old_region; menu_keep(); restart(NULL); break;
+        case I_QUIT: menu_keep(); running = 0; break;
     }
 }
 

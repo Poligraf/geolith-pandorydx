@@ -862,19 +862,20 @@ void geo_sound_set_threaded(int t) {
 static int batch = 0;       // Inside m68k_run_batch
 static int batch_done = 0;  // Cycles of it already passed on by geo_clock
 
-// Everything clocked by the 68K, after instructions of icycs cycles in total
+// Everything clocked by the 68K, after instructions of icycs cycles in total.
+// Overclocked (oc = 1), two of its cycles take the time of one.
 static void geo_clock(uint32_t cycs68k) {
     if (!cycs68k)
         return;
-    mcycs += cycs68k * DIV_M68K;
+    mcycs += (cycs68k * DIV_M68K) >> oc;
     geo_watchdog_increment(cycs68k * DIV_M68K);
     if (ngsys.sys == SYSTEM_MVS || ngsys.sys == SYSTEM_UNI)
-        geo_rtc_sync(cycs68k);
+        geo_rtc_sync(cycs68k >> oc);
 
-    ngsys.irq2_dec = cycs68k >> 1;
-    ngsys.irq2_frags += cycs68k & 1;
-    if (ngsys.irq2_frags >= 2) {
-        ngsys.irq2_frags -= 2;
+    ngsys.irq2_dec = (cycs68k >> 1) >> oc;
+    ngsys.irq2_frags += cycs68k & irq2_fragmask;
+    if (ngsys.irq2_frags >= (2U << oc)) {
+        ngsys.irq2_frags -= (2U << oc);
         ++ngsys.irq2_dec;
     }
     if (ngsys.irq2_counter > ngsys.irq2_dec) {
@@ -890,7 +891,7 @@ static void geo_clock(uint32_t cycs68k) {
             }
         }
     }
-    geo_lspc_run(cycs68k);
+    geo_lspc_run(cycs68k >> oc);
 }
 
 void geo_sync_68k(void) {
@@ -912,8 +913,8 @@ void geo_end_batch(void) {
 
 // Master clock at the beginning of the current 68K instruction
 static uint32_t geo_now(void) {
-    return batch ? mcycs + (m68ki_initial_cycles - geo_m68k_instr_start -
-        batch_done) * DIV_M68K : mcycs;
+    return batch ? mcycs + (((m68ki_initial_cycles - geo_m68k_instr_start -
+        batch_done) * DIV_M68K) >> oc) : mcycs;
 }
 
 void geo_sound_write(unsigned code) {
@@ -944,8 +945,9 @@ static void geo_exec_batched(void) {
             uint32_t e = geo_lspc_next_event();
             if (e < n)
                 n = e;
+            n <<= oc;
             if (ngsys.irq2_counter && ngsys.irq2_counter < MCYC_PER_LINE) {
-                e = ngsys.irq2_counter * 2 - ngsys.irq2_frags;
+                e = ngsys.irq2_counter * (2U << oc) - ngsys.irq2_frags;
                 if (e < n)
                     n = e;
             }
@@ -964,7 +966,7 @@ static void geo_exec_batched(void) {
         }
 
         uint32_t add = (total - batch_done) * DIV_M68K;
-        if (mcycs + add >= MCYC_PER_FRAME || (watchdog_enabled &&
+        if (mcycs + (add >> oc) >= MCYC_PER_FRAME || (watchdog_enabled &&
             ngsys.watchdog + add >= watchdog_cycs)) {
             // A reset must find everything as it was before the last one
             geo_clock(total - last - batch_done);
@@ -986,7 +988,7 @@ static void geo_exec_batched(void) {
 
 void geo_exec(void) {
 #ifdef GEO_FAST
-    if (!oc && !ngsys.cdmode) {
+    if (!ngsys.cdmode) {
         geo_exec_batched();
         geo_render_push(RC_FRAME, 0);
         return;

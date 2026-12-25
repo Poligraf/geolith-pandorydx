@@ -81,6 +81,7 @@ int main(int argc, char **argv) {
     geo_set_region(argc > 6 ? atoi(argv[6]) : REGION_US);
     geo_set_system(argc > 5 ? atoi(argv[5]) : SYSTEM_MVS);
     geo_set_adpcm_wrap(1);
+    if (getenv("CORE_RUN_OC")) geo_set_div68k(0); /* the 68000 at 24 MHz */
     geo_mixer_set_rate(48000);
 #ifdef GEO_FAST
     if (getenv("CORE_RUN_YMRATE")) geo_mixer_set_ymrate(atoi(getenv("CORE_RUN_YMRATE"))); /* 55555: as the port does */

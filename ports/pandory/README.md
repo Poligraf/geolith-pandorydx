@@ -29,6 +29,10 @@ in the resampler would change the last bit of the sound.
 Upstream's mixer takes the YM2610's samples as 56319 Hz, for a front end that stretches the sound to its own clock: 800
 samples a frame. This one plays them as they come, so it gives the real rate (`geo_mixer_set_ymrate`, 55555 Hz: 811 a frame).
 
+"Game CPU: 24 MHz" is upstream's own overclock (`geo_set_div68k(0)`), carried over to the batches and equal to upstream's
+at 24 MHz (`CORE_RUN_OC=1`). Metal Slug 2 completes a step of its logic every second frame; at 12 MHz busy scenes fall to a
+third of the frames, at 24 MHz they stay at half.
+
 Measured on the cabinet (Metal Slug 1 and 2, budget 16.9 ms a frame): 68000 2.5-5 ms, sound 6-7.6 ms, picture 3-9 ms.
 
 Frame skip leaves out the drawing of one picture after falling two behind, never two in a row; the game and the sound go on.

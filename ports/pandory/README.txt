@@ -34,8 +34,14 @@ CONTROLS
 THE MENU
 --------
  Up/Down move, button 1 chooses, Left/Right change a value. Resume, Save state, Load state, State slot (0-9),
- Picture (automatic = whole pixels; 4:3; full screen), Frame skip, Machine (arcade, Universe BIOS, home console),
+ Picture (automatic = whole pixels; 4:3; full screen), Frame skip, Game CPU, Machine (arcade, Universe BIOS, home console),
  Region, Trackball speed, Reset, Games, Quit. Machine and Region start the game again when you leave the menu.
+
+SLOWDOWN (Metal Slug 2 ...)
+---------------------------
+Some games slow down on a real Neo Geo too, and this emulator is exact about it. "Game CPU: 24 MHz" in the menu runs the
+game's processor at twice its speed and takes that slowdown away. It is remembered for each game; the original is 12 MHz.
+If a game behaves oddly at 24 MHz, set it back.
 
 TRACKBALL (The Irritating Maze)
 -------------------------------
@@ -49,7 +55,7 @@ Neo Geo CD, mahjong panels, V-Liner's own buttons, four players.
 FILES IT CREATES (delete to reset)
 ----------------------------------
  geolith.cfg    the menu's settings
- saves/         .nv (machine memory and scores), .srm, .mcr (memory card), .s0 to .s9 (states)
+ saves/         .cfg (24 MHz), .nv (machine memory and scores), .srm, .mcr (memory card), .s0 to .s9 (states)
  geolith.log    the log; an empty file called  nolog  in this folder stops it
 
 SWITCHES (in geolith.sh)

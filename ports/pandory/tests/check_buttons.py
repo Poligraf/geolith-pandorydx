@@ -112,11 +112,21 @@ def test_sound():
     f = [int(d["fill"]) for d in span(r, 900, 2300)]
     ok(r, 600 < min(f) and max(f) < 4500, "between %d and %d samples wait" % (min(f), max(f)))
 def test_config():
-    keys = at(200, [(0, S1, 10), (2, S2, 10)]) + [(230 + 10 * i, DOWN, 3) for i in range(4)] + [(275, RIGHT, 3), (290, DOWN, 3), (300, A, 3)]
+    keys = at(200, [(0, S1, 10), (2, S2, 10)]) + [(230 + 10 * i, DOWN, 3) for i in range(4)] + [(275, RIGHT, 3), (290, DOWN, 3), (300, A, 3), (310, DOWN, 3), (320, RIGHT, 3)]
     keys += [(330, SEL2, 4)] + at(420, QUIT)
     r = run("settings", keys, rom(g2))
     ok(r, "scale=1" in r["cfg"] and "frameskip=0" in r["cfg"], "picture and frame skip change and are kept: " + r["cfg"].replace("\n", " "))
+    ok(r, seen(r, 200, 318, "cpu") == {"12"} and seen(r, 325, 470, "cpu") == {"24"} and "%s.cfg" % g2 in r["files"], "Game CPU: 24 MHz, kept for this game")
+    ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
+def test_cpu():
+    r = run("overclock", at(200, [(0, S1, 10), (2, S2, 10)]) + [(230 + 10 * i, DOWN, 3) for i in range(6)] + [(295, A, 3), (310, S1, 4)]
+            + at(400, [(0, S1, 60), (30, A, 6)]) + at(520, [(0, S1, 10), (2, S2, 10)]) + [(550 + 10 * i, DOWN, 3) for i in range(6)] + [(615, LEFT, 3), (630, S1, 4)]
+            + at(700, [(0, S1, 60), (30, B, 6)]) + at(1100, QUIT), rom(g1))
+    fr = lambda a, b: int(span(r, b, b)[0]["frames"]) - int(span(r, a, a)[0]["frames"])
+    ok(r, seen(r, 330, 500, "cpu") == {"24"} and seen(r, 650, 1100, "cpu") == {"12"}, "24 MHz and back while playing")
+    ok(r, "%s.cfg" % g1 not in r["files"], "nothing kept for a game at its original speed")
+    ok(r, "State 0 loaded" in r["err"] and fr(800, 1000) > 150, "a state saved at 24 MHz goes on at 12 MHz")
     ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
 with ThreadPoolExecutor(4) as ex:
-    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound)]: f.result()
+    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound, test_cpu)]: f.result()
 print("FAILED: %d" % len(fails) if fails else "all buttons ok"); sys.exit(bool(fails))
