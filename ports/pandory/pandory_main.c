@@ -442,8 +442,10 @@ static void emu_pause(void) { /* afterwards nothing runs and nothing is waiting 
     geo_render_set_direct(1); geo_sound_set_direct(1);
     geo_render_set_buffer(NULL);
 }
+static double prof_t0;              /* start of the profile line's 120 frames; 0: start again, the menu was open */
 static void emu_resume(void) {
     if (!threads_on) return;
+    prof_t0 = 0;
     geo_render_set_direct(0); geo_sound_set_direct(0);
     unsigned h[2] = { held[0], held[1] };
     input_resume(&input, h);
@@ -926,7 +928,7 @@ static void menu_key(int k) {
 /* ---- one picture ------------------------------------------------------------------------------------------------ */
 static void game_tick(void) {
     static unsigned pics, skipped, last_skipped;
-    static double t0, e0, s0, m0, u0, p0;
+    static double e0, s0, m0, u0, p0;
     static uint32_t w0;
     static clockid_t snd_clock;
     unsigned backlog = geo_render_backlog();
@@ -949,19 +951,19 @@ static void game_tick(void) {
 
     if (profile) {
         if (!snd_clock) pthread_getcpuclockid(th_snd, &snd_clock);
-        if (!t0 || now_ms() - t > 100) pics = 120; /* the first one, or a pause: start again */
+        if (!prof_t0 || now_ms() - t > 100) pics = 120; /* the first one, or a pause: start again */
         if (++pics >= 120) {
             double n = pics, t1 = now_ms(), e1 = emu_busy, s1 = cpu_ms(snd_clock), m1 = cpu_ms(CLOCK_THREAD_CPUTIME_ID);
-            if (pics == 120 && t0) {
+            if (pics == 120 && prof_t0) {
                 long rss = 0;
                 FILE *f = fopen("/proc/self/statm", "r");
                 if (f) { if (fscanf(f, "%*d %ld", &rss) != 1) rss = 0; fclose(f); }
                 fprintf(stderr, "profile: %.1f fps | game (68000) %.1f | sound %.1f | picture %.1f (upload %.1f present %.1f) ms a "
                     "frame, side by side | %u of 120 pictures skipped | sound made %.0f a second, waiting %u, underruns %u | %ld MB\n",
-                    n * 1e3 / (t1 - t0), (e1 - e0) / n, (s1 - s0) / n, (m1 - m0) / n, (t_upload - u0) / n,
-                    (t_present - p0) / n, skipped, (ring.w - w0) * 1e3 / (t1 - t0), ring_fill(&ring), ring.underruns, rss * 4 / 1024);
+                    n * 1e3 / (t1 - prof_t0), (e1 - e0) / n, (s1 - s0) / n, (m1 - m0) / n, (t_upload - u0) / n,
+                    (t_present - p0) / n, skipped, (ring.w - w0) * 1e3 / (t1 - prof_t0), ring_fill(&ring), ring.underruns, rss * 4 / 1024);
             }
-            t0 = t1; e0 = e1; s0 = s1; m0 = m1; u0 = t_upload; p0 = t_present; w0 = ring.w;
+            prof_t0 = t1; e0 = e1; s0 = s1; m0 = m1; u0 = t_upload; p0 = t_present; w0 = ring.w;
             pics = 0; skipped = 0;
         }
     }

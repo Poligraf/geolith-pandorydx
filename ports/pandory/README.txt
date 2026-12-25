@@ -66,11 +66,10 @@ FILES IT CREATES (delete to reset)
 ----------------------------------
  geolith.cfg    the menu's settings
  saves/         .cfg (24 MHz), .nv (machine memory and scores), .srm, .mcr (memory card), .s0 to .s9 (states)
- geolith.log    the log; an empty file called  nolog  in this folder stops it
+ geolith.log    only while an empty file called  debug  is in this folder: a log with frame timing
 
 SWITCHES (in geolith.sh)
 ------------------------
- GEOLITH_PROFILE=1                    log the timing every 120 frames
  GEOLITH_FRAMESKIP=0                  draw every picture (normally one is left out after falling behind)
  GEOLITH_SCALE=integer|fit|stretch    picture size, instead of the menu's
 

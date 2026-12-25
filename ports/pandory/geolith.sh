@@ -15,9 +15,9 @@ cd "$GAME_DIR" || exit 1
 for GOV in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     echo performance > "$GOV" 2>/dev/null
 done
-# Test build: logs to geolith.log. A file called "nolog" in the game folder stops that.
-LOG="${GAME_DIR}/geolith.log"
-if [ -e "${GAME_DIR}/nolog" ]; then LOG=/dev/null; fi
+# No log normally. While a file called "debug" is in the game folder, geolith.log is written there, with frame timing.
+LOG=/dev/null; PROFILE=0
+if [ -e "${GAME_DIR}/debug" ]; then LOG="${GAME_DIR}/geolith.log"; PROFILE=1; fi
 echo "governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)" > "$LOG"
 echo "stack limit: $(ulimit -s), $(grep -E 'MemAvailable|MemFree' /proc/meminfo 2>/dev/null | head -1)" >> "$LOG"
 # Sound: the stock sound setup, then the stock card; SDL's "default" can be busy.
@@ -35,12 +35,12 @@ echo "volume: mixer at $(amixer cget name='Master Playback Volume' 2>/dev/null |
 # Your games go in <card>/roms_pandory/geolith, neogeo.zip in <card>/roms_pandory/bios
 mkdir -p "${GAME_DIR}/../../roms_pandory/geolith" "${GAME_DIR}/../../roms_pandory/bios" 2>/dev/null
 set -- ./"$BIN_NAME" "$@"
-# GEOLITH_PROFILE=1 logs frame timing every 120 frames. GEOLITH_FRAMESKIP=0 draws every frame.
+# GEOLITH_FRAMESKIP=0 draws every frame.
 # GEOLITH_SCALE=integer, fit or stretch overrides the menu's picture size.
 HOME="$GAME_DIR" \
-GEOLITH_PROFILE=1 \
+GEOLITH_PROFILE=$PROFILE \
     "$@" >> "$LOG" 2>&1
 EXIT_CODE=$?
 echo "${BIN_NAME} exit code: $EXIT_CODE (128 + n: killed by signal n)" >> "$LOG"
-unset BIN_NAME GAME_DIR DIR GOV LOG HOLD P
+unset BIN_NAME GAME_DIR DIR GOV LOG PROFILE HOLD P
 exit "$EXIT_CODE"

@@ -6,7 +6,7 @@
 set -e
 [ $# -ge 3 ] || { sed -n 4p "$0" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd); SDL=$(cd "$1" && pwd); BIOS=$(realpath "$2"); GAMES=$(cd "$3" && pwd)
-SDK=${4:-/opt/pandorydx}; OUT=${5:-$HERE/../../build/pandory-pgo}; FRAMES=${6:-1800}
+SDK=${4:-/opt/pandorydx}; OUT=${5:-$HERE/../../build/pandory-pgo}; FRAMES=${6:-3600}   # shorter runs may not get past the menus
 LIBS=$SDK/libraries_from_pandoradx
 mkdir -p "$OUT/sysroot" "$OUT/log"; OUT=$(cd "$OUT" && pwd); ln -sfn "$LIBS" "$OUT/sysroot/lib"
 rm -rf "$OUT/raw" "$OUT/profile"; mkdir -p "$OUT/raw" "$OUT/profile"
@@ -16,9 +16,9 @@ configure() { # folder, mode; no ccache: the counts are an input it may not see
 }
 configure train generate
 cmake --build "$OUT/train" --target core_train -j 6 >"$OUT/log/train.build" 2>&1 || { tail -20 "$OUT/log/train.build"; exit 1; }
-# Six at a time; the runs add their counts to the same files, which gcc's library locks
+# Seven at a time; the runs add their counts to the same files, which gcc's library locks
 export SDK OUT BIOS FRAMES LIBS
-find -L "$GAMES" -maxdepth 1 -name '*.neo' | sort | tr '\n' '\0' | xargs -0 -P6 -I{} sh -c '
+find -L "$GAMES" -maxdepth 1 -name '*.neo' | sort | tr '\n' '\0' | xargs -0 -P7 -I{} sh -c '
     n=$(basename "$1" .neo)
     GCOV_PREFIX="$OUT/raw" CORE_RUN_YMRATE=55555 qemu-arm-static -L "$OUT/sysroot" -E LD_LIBRARY_PATH="$LIBS" \
         "$OUT/train/core_train" "$BIOS" "$1" "$FRAMES" 1 >"$OUT/log/$n.run" 2>"$OUT/log/$n.err" &&

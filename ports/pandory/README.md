@@ -9,12 +9,12 @@ enough for the cabinet's four Cortex-A7 cores. `README.txt` is the player's manu
     sh ports/pandory/build.sh sdl207/include /opt/pandorydx        # -> build/pandory/geolith.stripped
     sh ports/pandory/package.sh dist                                # -> dist/geolith.zip
 
-The released program is the profile-guided build, trained on your own games (21 different ones for the release, about 5 minutes):
+The released program is the profile-guided build, trained on your own games (21 different ones for the release, about 10 minutes):
 
     sh ports/pandory/pgo.sh sdl207/include neogeo.zip <folder with .neo files> /opt/pandorydx   # -> build/pandory-pgo/geolith.stripped
     sh ports/pandory/package.sh dist build/pandory-pgo/geolith.stripped
 
-It counts which way the code goes; nothing of a game gets into it. What it gains on the cabinet has not been measured yet.
+It counts which way the code goes; nothing of a game gets into it. 
 
 Needs cmake, the pandorydx-toolchain checkout (Linaro GCC 6.3.1) and zip. `make_neo.sh` turns MAME sets into `.neo` files.
 
