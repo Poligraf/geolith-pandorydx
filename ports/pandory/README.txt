@@ -34,8 +34,17 @@ CONTROLS
 THE MENU
 --------
  Up/Down move, button 1 chooses, Left/Right change a value. Resume, Save state, Load state, State slot (0-9),
- Picture (automatic = whole pixels; 4:3; full screen), Frame skip, Game CPU, Machine (arcade, Universe BIOS, home console),
- Region, Trackball speed, Reset, Games, Quit. Machine and Region start the game again when you leave the menu.
+ Picture (automatic = whole pixels; 4:3; full screen), Frame skip, Game CPU, Game settings, Machine (arcade, Universe BIOS,
+ home console), Region, Trackball speed, Reset, Games, Quit. Machine and Region start the game again when you leave the menu.
+
+RED BLOOD, DIFFICULTY, LANGUAGE ...
+----------------------------------
+"Game settings" in the menu opens the arcade machine's own settings. The game you are playing ends; save a state first.
+ Up/Down move, button 1 chooses or goes to the next value, button 2 to the one before, button 3 goes back.
+ SETTING UP THE SOFT DIP, then SLOT1 (the game): Metal Slug 1 and 2 have BLOOD there, Metal Slug 5 on the second page (go
+ down past NEXT). Then button 3 twice, EXIT. It is kept for each game. In SETTING UP THE CABINET above it: coins a credit.
+ If the menu does not come at once (logos after the start), wait a few seconds without pressing a button.
+ The home console has no such menu.
 
 SLOWDOWN (Metal Slug 2 ...)
 ---------------------------

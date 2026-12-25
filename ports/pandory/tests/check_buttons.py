@@ -27,9 +27,10 @@ def run(name, keys, args, cfg="", env=None, tmo=55):
     for l in lines:
         d = dict(re.findall(r"(\w+)=(\S+)", l)); d["t"] = int(l[1:l.index(" ")]); res.append(d)
     files = {f: os.path.getsize(tmp + "/pandory/geolith/saves/" + f) for f in os.listdir(tmp + "/pandory/geolith/saves")}
+    nv = {f: open(tmp + "/pandory/geolith/saves/" + f, "rb").read() for f in files if f.endswith(".nv")}
     c = open(tmp + "/pandory/geolith/geolith.cfg").read() if os.path.exists(tmp + "/pandory/geolith/geolith.cfg") else ""
     shutil.rmtree(tmp)
-    return dict(rc=rc, st=res, err=err, files=files, cfg=c, name=name)
+    return dict(rc=rc, st=res, err=err, files=files, nv=nv, cfg=c, name=name)
 def ok(r, cond, what):
     print(("ok    " if cond else "FAIL  ") + r["name"] + ": " + what)
     if not cond: fails.append(what)
@@ -127,6 +128,16 @@ def test_cpu():
     ok(r, "%s.cfg" % g1 not in r["files"], "nothing kept for a game at its original speed")
     ok(r, "State 0 loaded" in r["err"] and fr(800, 1000) > 150, "a state saved at 24 MHz goes on at 12 MHz")
     ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
-with ThreadPoolExecutor(4) as ex:
-    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound, test_cpu)]: f.result()
+def test_settings():
+    """Menu -> Game settings during the logos: the machine's own menu, blood on in the first Metal Slug, and out again"""
+    seq = lambda t, ks: [(t + 12 * i, k, 4) for i, k in enumerate(ks)]
+    way = at(560, [(0, S1, 10), (2, S2, 10)]) + [(590 + 6 * i, DOWN, 3) for i in range(7)] + [(640, A, 3)]
+    way += seq(1000, [DOWN, DOWN, A]) + seq(1060, [DOWN, A])
+    r = run("game settings", way + seq(1110, [DOWN] * 6 + [A]) + seq(1210, [C, C]) + seq(1240, [DOWN] * 4 + [A]) + at(1500, QUIT), rom(g1))
+    b = r["nv"].get("%s.nv" % g1, bytes(65536))[0x220:0x230]
+    ok(r, b[:6] == bytes.fromhex("ffffffff03ff") and b[11] == 1, "blood is on in the machine's memory (%s)" % b.hex())
+    ok(r, b[6:11] == bytes([1, 3, 0, 1, 1]), "the other settings are as they were")
+    ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
+with ThreadPoolExecutor(5) as ex:
+    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound, test_cpu, test_settings)]: f.result()
 print("FAILED: %d" % len(fails) if fails else "all buttons ok"); sys.exit(bool(fails))

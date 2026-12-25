@@ -267,7 +267,14 @@ static unsigned poll_ball(unsigned port) {
     if (!port) return ball_pos[geo_m68k_reg_poutput() & 1] & 0xff;
     return 0xff & ~((in_now.joy[0] | __atomic_load_n(&ball_buttons, __ATOMIC_RELAXED)) & 0xf0);
 }
-static unsigned poll_sys(void) { return held[0] & IN_TEST ? 0x40 : 0xc0; }
+/* The arcade machine's test switch, for its own settings (blood, difficulty, ...). It is not looked at during the logos after
+   power-on, so the menu holds it down until a button is used, 15 seconds at most. */
+#define TEST_HOLD 900
+static int test_hold;               /* frames left; set while the emulation is paused */
+static void test_frame(void) {
+    if (test_hold && (--test_hold < TEST_HOLD - 60) && (in_now.joy[0] | in_now.joy[1])) test_hold = 0;
+}
+static unsigned poll_sys(void) { return test_hold || (held[0] & IN_TEST) ? 0x40 : 0xc0; }
 static unsigned poll_dip(void) { return 0xff; }
 static unsigned poll_ff(void) { return 0xff; }
 
@@ -395,6 +402,7 @@ static void *emu_main(void *arg) {
 
         unsigned h[2] = { __atomic_load_n(&held[0], __ATOMIC_RELAXED), __atomic_load_n(&held[1], __ATOMIC_RELAXED) };
         in_now = input_step(&input, h);
+        test_frame();
         if (ball_game) ball_frame();
         if (in_now.action) __atomic_store_n(&action, in_now.action, __ATOMIC_RELEASE);
         t = now_ms();
@@ -707,7 +715,7 @@ static void list_key(int k) {
 }
 
 /* ---- menu ------------------------------------------------------------------------------------------------------- */
-enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_SCALE, I_SKIP, I_CPU, I_SYSTEM, I_REGION, I_BALL, I_RESET, I_LIST, I_QUIT, I_N };
+enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_SCALE, I_SKIP, I_CPU, I_TEST, I_SYSTEM, I_REGION, I_BALL, I_RESET, I_LIST, I_QUIT, I_N };
 static int old_system, old_region, old_cpu24;
 
 static void state_do(int save) {
@@ -745,18 +753,19 @@ static void menu_close(void) {
 }
 static void menu_draw(void) {
     char l[I_N][64];
-    static const char *names[I_N] = { "Resume", "Save state", "Load state", "", "", "", "", "", "", "", "Reset", "Games", "Quit" };
+    static const char *names[I_N] = { "Resume", "Save state", "Load state", "", "", "", "", "", "", "", "", "Reset", "Games", "Quit" };
     for (int i = 0; i < I_N; ++i) snprintf(l[i], sizeof l[i], "%s", names[i]);
     snprintf(l[I_SLOT], 64, "State slot: %d", cfg.slot);
     snprintf(l[I_SCALE], 64, "Picture: %s", scale_env >= 0 ? "set by GEOLITH_SCALE" : scale_names[cfg.scale]);
     snprintf(l[I_SKIP], 64, "Frame skip: %s", skip_env >= 0 ? "set by GEOLITH_FRAMESKIP" : cfg.frameskip ? "on" : "off");
     snprintf(l[I_CPU], 64, "Game CPU: %s", cpu24 ? "24 MHz (less slowdown)" : "12 MHz (original)");
+    snprintf(l[I_TEST], 64, "Game settings (blood ...)%s", old_system == SYSTEM_AES ? ": arcade only" : "");
     snprintf(l[I_SYSTEM], 64, "Machine: %s%s", system_names[cfg.system], cfg.system != old_system ? " (restarts)" : "");
     snprintf(l[I_REGION], 64, "Region: %s%s", region_names[cfg.region], cfg.region != old_region ? " (restarts)" : "");
     snprintf(l[I_BALL], 64, "Trackball speed: %d%%%s", cfg.ball, ball_game ? "" : " (Irritating Maze)");
     screen_begin(1);
     text(12, 10, GREY, game_title);
-    for (int i = 0; i < I_N; ++i) textf(12, 28 + i * 12, i == sel ? YELLOW : WHITE, "%c %s", i == sel ? '>' : ' ', l[i]);
+    for (int i = 0; i < I_N; ++i) textf(12, 28 + i * 11, i == sel ? YELLOW : WHITE, "%c %s", i == sel ? '>' : ' ', l[i]);
     if (ticks < status_until) text(12, 186, YELLOW, status);
     text(12, 200, GREY, "Button 1: choose   Left Right: change");
     text(12, 211, GREY, "Start or Select: back to the game");
@@ -781,6 +790,7 @@ static void menu_key(int k) {
         case I_RESUME: menu_close(); break;
         case I_SAVE: state_do(1); break;
         case I_LOAD: state_do(0); if (strstr(status, "loaded")) menu_close(); break;
+        case I_TEST: if (old_system != SYSTEM_AES) { test_hold = TEST_HOLD; menu_close(); } break;
         case I_RESET: geo_reset(1); menu_close(); break;
         case I_LIST: cfg.system = old_system; cfg.region = old_region; menu_keep(); restart(NULL); break;
         case I_QUIT: menu_keep(); running = 0; break;
