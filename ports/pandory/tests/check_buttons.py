@@ -128,16 +128,31 @@ def test_cpu():
     ok(r, "%s.cfg" % g1 not in r["files"], "nothing kept for a game at its original speed")
     ok(r, "State 0 loaded" in r["err"] and fr(800, 1000) > 150, "a state saved at 24 MHz goes on at 12 MHz")
     ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
+def nv_dip(r, g): return r["nv"].get("%s.nv" % g, bytes(65536))[0x220:0x230]
+seq = lambda t, ks, gap=8, n=3: [(t + gap * i, k, n) for i, k in enumerate(ks)]
+TO_SETTINGS = at(620, [(0, S1, 10), (2, S2, 10)]) + seq(650, [DOWN] * 7) + [(712, A, 3)]
 def test_settings():
-    """Menu -> Game settings during the logos: the machine's own menu, blood on in the first Metal Slug, and out again"""
-    seq = lambda t, ks: [(t + 12 * i, k, 4) for i, k in enumerate(ks)]
-    way = at(560, [(0, S1, 10), (2, S2, 10)]) + [(590 + 6 * i, DOWN, 3) for i in range(7)] + [(640, A, 3)]
-    way += seq(1000, [DOWN, DOWN, A]) + seq(1060, [DOWN, A])
-    r = run("game settings", way + seq(1110, [DOWN] * 6 + [A]) + seq(1210, [C, C]) + seq(1240, [DOWN] * 4 + [A]) + at(1500, QUIT), rom(g1))
-    b = r["nv"].get("%s.nv" % g1, bytes(65536))[0x220:0x230]
-    ok(r, b[:6] == bytes.fromhex("ffffffff03ff") and b[11] == 1, "blood is on in the machine's memory (%s)" % b.hex())
-    ok(r, b[6:11] == bytes([1, 3, 0, 1, 1]), "the other settings are as they were")
+    """The first Metal Slug's own settings, with the joystick: HERO 3 -> 4 -> 3, DIFFICULTY 4 -> 3 -> 4 -> 5, BLOOD on"""
+    r = run("game settings", TO_SETTINGS + seq(730, [RIGHT, LEFT, DOWN, DOWN, LEFT, RIGHT, RIGHT] + [DOWN] * 4 + [RIGHT, B, C, D])
+            + [(870, S1, 4)] + at(1000, QUIT), rom(g1))
+    b = nv_dip(r, g1)
+    ok(r, seen(r, 720, 868, "mode") == {"3"} and seen(r, 880, 1000, "mode") == {"0"}, "the page opens; Start goes back to the game")
+    ok(r, b.hex() == "ffffffff03ff01040001010100000000", "difficulty 5 and blood on, nothing else changed (%s)" % b.hex())
     ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
-with ThreadPoolExecutor(5) as ex:
-    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound, test_cpu, test_settings)]: f.result()
+    r = run("game settings", TO_SETTINGS + seq(730, [DOWN] * 6 + [A, S1]) + at(900, [(0, S1, 10), (2, S2, 10)]) + seq(930, [DOWN] * 7)
+            + [(992, A, 3)] + seq(1005, [PD] * 6 + [HO, PU, UP]) + seq(1080, [UP] * 6 + [A]) + [(1160, S1, 4)] + at(1250, QUIT), rom(g1))
+    ok(r, nv_dip(r, g1)[11] == 0 and seen(r, 1000, 1125, "mode") == {"3"}, "opened again right after: player 2's joystick turns blood off")
+    ok(r, seen(r, 1150, 1158, "mode") == {"1"} and r["rc"] == 0, "Back to the menu, code %s" % r["rc"])
+    r = run("service menu", TO_SETTINGS + seq(730, [UP, A]) + seq(1000, [DOWN, DOWN, A], 12, 4) + seq(1060, [DOWN, A], 12, 4)
+            + seq(1110, [DOWN] * 6 + [A], 12, 4) + seq(1210, [C, C], 12, 4) + seq(1240, [DOWN] * 4 + [A], 12, 4) + at(1500, QUIT), rom(g1))
+    ok(r, nv_dip(r, g1).hex() == "ffffffff03ff01030001010100000000", "the machine's own menu does the same (%s)" % nv_dip(r, g1).hex())
+    ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
+def test_machine():
+    """A machine whose BIOS is not on the card (needs a card folder without aes.zip)"""
+    r = run("no BIOS file", at(300, QUIT), rom(g1), cfg="system=0\n")
+    ok(r, "using MVS" in r["err"] and "system=1" in r["cfg"] and len(r["st"]) > 250 and r["rc"] == 0, "the arcade machine starts instead")
+    r = run("no BIOS file", at(200, [(0, S1, 10), (2, S2, 10)]) + seq(230, [DOWN] * 8 + [RIGHT, RIGHT, S1]) + at(420, QUIT), rom(g1))
+    ok(r, seen(r, 330, 470, "mode") == {"0"} and "system=1" in r["cfg"] and r["err"].count("Pandory DX build") == 1, "it cannot be chosen in the menu")
+with ThreadPoolExecutor(6) as ex:
+    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound, test_cpu, test_settings, test_machine)]: f.result()
 print("FAILED: %d" % len(fails) if fails else "all buttons ok"); sys.exit(bool(fails))

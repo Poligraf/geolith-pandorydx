@@ -9,7 +9,8 @@ WHAT YOU MUST ADD (your own files)
 ----------------------------------
  <card>/roms_pandory/geolith/    your games as .neo files. MAME sets (mslug.zip ...) must be converted on a PC first:
                                  make_neo.sh from the port's source does that.
- <card>/roms_pandory/bios/       neogeo.zip   (arcade and Universe BIOS; from a recent MAME set)
+ <card>/roms_pandory/bios/       neogeo.zip   (from a recent MAME set; "Universe BIOS" needs
+                                              uni-bios_4_0.rom in it)
                                  aes.zip      only for the home console
                                  irrmaze.zip  only for The Irritating Maze
 
@@ -39,12 +40,12 @@ THE MENU
 
 RED BLOOD, DIFFICULTY, LANGUAGE ...
 ----------------------------------
-"Game settings" in the menu opens the arcade machine's own settings. The game you are playing ends; save a state first.
- Up/Down move, button 1 chooses or goes to the next value, button 2 to the one before, button 3 goes back.
- SETTING UP THE SOFT DIP, then SLOT1 (the game): Metal Slug 1 and 2 have BLOOD there, Metal Slug 5 on the second page (go
- down past NEXT). Then button 3 twice, EXIT. It is kept for each game. In SETTING UP THE CABINET above it: coins a credit.
- If the menu does not come at once (logos after the start), wait a few seconds without pressing a button.
- The home console has no such menu.
+"Game settings" in the menu shows the game's own settings (each game has different ones). Up/Down move, Left/Right change.
+Start goes back; if something was changed the game starts again, because it reads its settings when the machine starts.
+ Red blood: BLOOD on (Metal Slug), BLOOD COLOR red (Fatal Fury 3, Real Bout), BLOOD DISP. / VIOLENCE (Samurai Shodown).
+ It is kept for each game. The settings are also in saved states: loading an older state brings the older ones back.
+ "The machine's service menu" is the arcade machine's own: button 1 chooses, button 3 goes back, EXIT leaves. With Region
+ Japan the game's list is in Japanese and the service menu opens instead. The home console has neither.
 
 SLOWDOWN (Metal Slug 2 ...)
 ---------------------------

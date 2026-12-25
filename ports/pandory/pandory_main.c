@@ -19,6 +19,7 @@
 
 #include <SDL.h>
 
+#include <miniz.h>
 #include "geo.h"
 #include "geo_lspc.h"
 #include "geo_m68k.h"
@@ -489,6 +490,20 @@ static const char *bios_path(const char *name) {
     return NULL;
 }
 
+/* Is this machine's BIOS on the card? Without it no game would start, and the menu that sets it needs a running game */
+static int machine_there(int system) {
+    if (system == SYSTEM_MVS) return 1;
+    const char *z = bios_path(system == SYSTEM_AES ? "aes.zip" : "neogeo.zip");
+    mz_zip_archive a;
+    int ok;
+    memset(&a, 0, sizeof a);
+    if (!z || !mz_zip_reader_init_file(&a, z, 0)) return 0;
+    ok = mz_zip_reader_locate_file(&a, system == SYSTEM_UNI ? "uni-bios_4_0.rom" : cfg.region == REGION_JP ? "neo-po.bin" : "neo-epo.bin",
+        NULL, 0) >= 0;
+    mz_zip_reader_end(&a);
+    return ok;
+}
+
 /* Read the whole file once, so that it is in memory before the game asks for it, then map it: only the pages the
    loader changes (the program) are copied, the rest can be dropped and read again when memory is short. */
 static int game_load(const char *path) {
@@ -533,6 +548,11 @@ static int game_load(const char *path) {
     if (sum > (uint64_t)st.st_size) return fail("%s is cut short", game_name);
 
     geo_log_set_callback(log_cb);
+    if (!machine_there(cfg.system)) {
+        fprintf(stderr, "bios: no files for %s, using %s\n", system_names[cfg.system], system_names[SYSTEM_MVS]);
+        cfg.system = SYSTEM_MVS;
+        cfg_save();
+    }
     geo_set_region(cfg.region);
     geo_set_system(cfg.system);
     geo_set_adpcm_wrap(1);
@@ -581,7 +601,7 @@ static int game_load(const char *path) {
 }
 
 /* ---- events ----------------------------------------------------------------------------------------------------- */
-enum { M_GAME, M_MENU, M_LIST };
+enum { M_GAME, M_MENU, M_LIST, M_DIP };
 static int mode = M_LIST, running = 1, sel;
 static unsigned ticks;
 static char status[64];
@@ -746,11 +766,115 @@ static void menu_keep(void) { /* what was changed in the menu */
     if (cpu24 != old_cpu24) { cpu_save(); cpu_set(); old_cpu24 = cpu24; }
 }
 static void menu_close(void) {
+    if (old_system != cfg.system && !machine_there(cfg.system)) cfg.system = old_system;
     menu_keep();
     if (old_system != cfg.system || old_region != cfg.region) { restart(game_path); return; }
     mode = M_GAME;
     emu_resume();
 }
+/* ---- the game's own settings ("soft dip") ------------------------------------------------------------------------ */
+/* An arcade game lists its settings in its program, one list for each country; the values are in the machine's battery memory.
+   This page shows and changes them without the machine's service menu. The game reads them when the machine starts.
+   List: name (16), two times (2 each, BCD), two counts, ten bytes default << 4 | number of choices; then texts of 12: the name
+   of each time and count that is used, and for each of the ten its name and choices. */
+#define DIP_NV 0x220                /* of the first cartridge slot, laid out like the 16 bytes in the list */
+#define DIP_MAX 16
+static struct { char name[13]; uint8_t at, n, text; } dip[DIP_MAX]; /* n: choices; 0: a count, 1: a time */
+static char dip_text[128][13];
+static uint8_t dip_old[16];
+static int ndip;
+
+static int dip_read(void) {
+    romdata_t *rd = geo_romdata_ptr();
+    const uint8_t *nv = ngsys.nvram, *ram = geo_m68k_ram_ptr();
+    unsigned swap, country, a = 0, nt = 0;
+    uint8_t d[16];
+    /* The BIOS decides the country; the Universe BIOS lets the player choose, and leaves it in the work RAM */
+    country = old_system == SYSTEM_UNI ? ram[0xfd83] : old_region == REGION_JP ? 0 : old_region == REGION_US ? 1 : 2;
+    ndip = 0;
+    if (!rd->p || rd->psz < 0x1000) return 0;
+    swap = memcmp(rd->p + 0x100, "NEO-GEO", 7) != 0;
+#define P(x) (rd->p[(x) ^ swap])
+    if (P(0x100) != 'N' || P(0x101) != 'E' || nv[0x124] != P(0x108) || nv[0x125] != P(0x109)) return 0;
+    for (int i = 0; i < 4; ++i) a = a << 8 | P(0x116 + (country > 2 ? 2 : country) * 4 + i);
+    if (a >= 0x200000) a -= 0x100000; /* the first bank */
+    if (a + 32 + sizeof dip_text / 13 * 12 > rd->psz) return 0;
+    for (int i = 0; i < 16; ++i) d[i] = P(a + 16 + i);
+    a += 32;
+#define TEXT(t) do { for (int c = 0; c < 12; ++c) { uint8_t v = P(a + nt * 12 + c); if (v >= 0x80) return 0; (t)[c] = v < 32 ? 32 : v; } \
+        (t)[12] = 0; for (int c = 11; c >= 0 && (t)[c] == ' '; --c) (t)[c] = 0; ++nt; } while (0)
+    static const uint8_t at[4] = { 0, 2, 4, 5 };
+    for (int i = 0; i < 4; ++i) {
+        if (d[at[i]] == 0xff && (i > 1 || d[at[i] + 1] == 0xff)) continue;
+        TEXT(dip[ndip].name);
+        dip[ndip].at = at[i];
+        dip[ndip++].n = i < 2;
+    }
+    for (int i = 6; i < 16 && d[i]; ++i) {
+        int n = d[i] & 15, any = 0;
+        if (nt + n + 1 > sizeof dip_text / 13) return 0;
+        TEXT(dip[ndip].name);
+        dip[ndip].at = i; dip[ndip].n = n; dip[ndip].text = nt;
+        for (int k = 0; k < n; ++k) { char *t = dip_text[nt]; TEXT(t); any |= t[0]; }
+        if (n > 1 && any) ++ndip; /* the others only turn the service menu's page */
+    }
+#undef TEXT
+#undef P
+    return ndip;
+}
+static void service_open(void) { test_hold = TEST_HOLD; sel = I_TEST; menu_close(); }
+static void dip_open(void) {
+    if (!dip_read()) { service_open(); return; } /* no list that can be shown here: the machine's own menu */
+    memcpy(dip_old, ngsys.nvram + DIP_NV, sizeof dip_old);
+    mode = M_DIP; sel = 0;
+}
+static void dip_draw(void) {
+    screen_begin(1);
+    text(12, 8, GREY, game_title);
+    for (int i = 0; i < ndip + 2; ++i) {
+        const uint8_t *v = ngsys.nvram + DIP_NV + dip[i < ndip ? i : 0].at;
+        int y = 24 + i * 10 + (i >= ndip ? 4 : 0), col = i == sel ? YELLOW : WHITE;
+        text(12, y, col, i == sel ? ">" : " ");
+        if (i >= ndip) { text(24, y, col, i == ndip ? "Back to the menu" : "The machine's service menu"); continue; }
+        text(24, y, col, dip[i].name);
+        if (dip[i].n > 1) text(120, y, col, v[0] < dip[i].n ? dip_text[dip[i].text + v[0]] : "?");
+        else if (dip[i].n) textf(120, y, col, "%x:%02x", v[0], v[1]);
+        else if (v[0] == 0 || v[0] == 100) text(120, y, col, v[0] ? "INFINITE" : "WITHOUT");
+        else textf(120, y, col, "%d", v[0]);
+        if (memcmp(v, dip_old + dip[i].at, dip[i].n == 1 ? 2 : 1)) text(220, y, RED, "changed");
+    }
+    text(12, 200, GREY, "Up Down: move   Left Right: change");
+    text(12, 211, GREY, memcmp(dip_old, ngsys.nvram + DIP_NV, sizeof dip_old) ? "Start: play (the game starts again)" : "Start: back to the game");
+    screen_show();
+}
+static void dip_close(void) {
+    if (memcmp(dip_old, ngsys.nvram + DIP_NV, sizeof dip_old)) {
+        fprintf(stderr, "settings:");
+        for (int i = 0; i < 16; ++i) fprintf(stderr, " %02x", ngsys.nvram[DIP_NV + i]);
+        fprintf(stderr, "\n");
+        geo_reset(1);
+        sav_check(0);
+    }
+}
+static void dip_key(int k) {
+    uint8_t *v = ngsys.nvram + DIP_NV + dip[sel < ndip ? sel : 0].at;
+    int d = k == K_LEFT ? -1 : k == K_RIGHT || k == K_CHOOSE ? 1 : 0;
+    if (k == K_UP) sel = (sel + ndip + 1) % (ndip + 2);
+    if (k == K_DOWN) sel = (sel + 1) % (ndip + 2);
+    if (k == K_CLOSE) { dip_close(); menu_close(); return; }
+    if (k == K_QUIT) { dip_close(); menu_keep(); running = 0; return; }
+    if (sel == ndip && k == K_CHOOSE) { dip_close(); mode = M_MENU; sel = I_TEST; return; }
+    if (sel == ndip + 1 && k == K_CHOOSE) { dip_close(); service_open(); return; }
+    if (!d || sel >= ndip) return;
+    if (dip[sel].n > 1) v[0] = v[0] < dip[sel].n ? (v[0] + dip[sel].n + d) % dip[sel].n : 0;
+    else if (!dip[sel].n) v[0] = v[0] <= 100 ? (v[0] + 101 + d) % 101 : 0;
+    else { /* minutes and seconds in BCD, ten seconds a step, 0:10 to 9:50 */
+        int t = (v[0] & 15) * 6 + (v[1] >> 4) + d;
+        t = t < 1 ? 59 : t > 59 ? 1 : t;
+        v[0] = t / 6; v[1] = t % 6 << 4;
+    }
+}
+
 static void menu_draw(void) {
     char l[I_N][64];
     static const char *names[I_N] = { "Resume", "Save state", "Load state", "", "", "", "", "", "", "", "", "Reset", "Games", "Quit" };
@@ -759,8 +883,8 @@ static void menu_draw(void) {
     snprintf(l[I_SCALE], 64, "Picture: %s", scale_env >= 0 ? "set by GEOLITH_SCALE" : scale_names[cfg.scale]);
     snprintf(l[I_SKIP], 64, "Frame skip: %s", skip_env >= 0 ? "set by GEOLITH_FRAMESKIP" : cfg.frameskip ? "on" : "off");
     snprintf(l[I_CPU], 64, "Game CPU: %s", cpu24 ? "24 MHz (less slowdown)" : "12 MHz (original)");
-    snprintf(l[I_TEST], 64, "Game settings (blood ...)%s", old_system == SYSTEM_AES ? ": arcade only" : "");
-    snprintf(l[I_SYSTEM], 64, "Machine: %s%s", system_names[cfg.system], cfg.system != old_system ? " (restarts)" : "");
+    snprintf(l[I_TEST], 64, "Game settings%s", old_system == SYSTEM_AES ? ": arcade only" : " (blood, difficulty ...)");
+    snprintf(l[I_SYSTEM], 64, "Machine: %s%s", system_names[cfg.system], cfg.system == old_system ? "" : machine_there(cfg.system) ? " (restarts)" : " (no BIOS file)");
     snprintf(l[I_REGION], 64, "Region: %s%s", region_names[cfg.region], cfg.region != old_region ? " (restarts)" : "");
     snprintf(l[I_BALL], 64, "Trackball speed: %d%%%s", cfg.ball, ball_game ? "" : " (Irritating Maze)");
     screen_begin(1);
@@ -790,7 +914,7 @@ static void menu_key(int k) {
         case I_RESUME: menu_close(); break;
         case I_SAVE: state_do(1); break;
         case I_LOAD: state_do(0); if (strstr(status, "loaded")) menu_close(); break;
-        case I_TEST: if (old_system != SYSTEM_AES) { test_hold = TEST_HOLD; menu_close(); } break;
+        case I_TEST: if (old_system != SYSTEM_AES) dip_open(); break;
         case I_RESET: geo_reset(1); menu_close(); break;
         case I_LIST: cfg.system = old_system; cfg.region = old_region; menu_keep(); restart(NULL); break;
         case I_QUIT: menu_keep(); running = 0; break;
@@ -876,6 +1000,7 @@ int main(int argc, char **argv) {
         while (running && events(&k)) {
             if (k == K_NONE) continue;
             if (mode == M_MENU) menu_key(k);
+            else if (mode == M_DIP) dip_key(k);
             else if (mode == M_LIST) { if (k == K_QUIT) running = 0; else list_key(k); }
         }
         if (!running) break;
@@ -892,6 +1017,7 @@ int main(int argc, char **argv) {
         }
         else {
             if (mode == M_MENU) menu_draw();
+            else if (mode == M_DIP) dip_draw();
             else list_draw();
             SDL_Delay(8);
         }
