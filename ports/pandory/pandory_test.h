@@ -7,9 +7,9 @@ static void test_tick(void) {
     static int first = 1;
     if (threads_on && getenv("GEOLITH_TEST_BALL")) ball_game = 1; /* its counters, in any game */
     if (first) { keys = getenv("GEOLITH_TEST_KEYS"); first = 0; }
-    printf("t%u mode=%d sel=%d joy=%02x,%02x coin=%d start=%d frames=%u slot=%d scale=%d sys=%d reg=%d fill=%u\n", ticks, mode, sel,
+    printf("t%u mode=%d sel=%d joy=%02x,%02x coin=%d start=%d frames=%u slot=%d scale=%d sys=%d reg=%d fill=%u made=%u\n", ticks, mode, sel,
         in_now.joy[0], in_now.joy[1], in_now.coin, in_now.start, frames_done, cfg.slot, cfg.scale, cfg.system, cfg.region,
-        ring_fill(&ring));
+        ring_fill(&ring), ring.w);
     if (threads_on) { /* what the system ROM has read: controllers, Start/Select, who plays, credits */
         const uint8_t *r = geo_m68k_ram_ptr();
         printf("  p1=%02x p2=%02x st=%02x user=%d play=%d,%d credits=%02x ball=%u,%u,%02x\n", r[0xfd96], r[0xfd9c], r[0xfdac], r[0xfdaf],

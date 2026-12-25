@@ -183,8 +183,27 @@ static volatile int quiet = 1; /* no game running: an empty ring is no underrun 
 static void audio_cb(void *u, Uint8 *s, int len) { (void)u; ring_pull(&ring, (int16_t*)s, len / 4, quiet); }
 static void mixer_cb(size_t n) { ring_push(&ring, mixbuf, n / 2); }
 
+#ifdef GEOLITH_TEST
+static void *test_card(void *a) { /* a sound card with an exact clock; SDL's dummy driver is more than 1% off */
+    struct timespec t;
+    int16_t b[1024];
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    for (;;) {
+        ring_pull(&ring, b, 512, quiet);
+        t.tv_nsec += 10666667;
+        if (t.tv_nsec >= 1000000000) { t.tv_nsec -= 1000000000; ++t.tv_sec; }
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL);
+    }
+    return a;
+}
+#endif
+
 static void audio_open(void) {
     SDL_AudioSpec want, have;
+#ifdef GEOLITH_TEST
+    pthread_t t;
+    if (getenv("GEOLITH_TEST_CARD")) { adev = !pthread_create(&t, NULL, test_card, NULL); return; }
+#endif
     for (int i = 0; i < 8; ++i) {
         if (i == 5) {
             if (!getenv("AUDIODEV")) break;
@@ -193,9 +212,6 @@ static void audio_open(void) {
         }
         SDL_zero(want);
         want.freq = RATE; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 512; want.callback = audio_cb;
-#ifdef GEOLITH_TEST
-        if (getenv("GEOLITH_TEST_BUFFER")) want.samples = atoi(getenv("GEOLITH_TEST_BUFFER"));
-#endif
         /* Nothing may differ but the buffer: SDL converts */
         adev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
         if (adev) {
@@ -492,6 +508,7 @@ static int game_load(const char *path) {
     geo_set_system(cfg.system);
     geo_set_adpcm_wrap(1);
     geo_mixer_set_rate(RATE);
+    geo_mixer_set_ymrate(cfg.system == SYSTEM_AES ? 55943 : 55555); /* 811 samples a frame at 48000 Hz */
     geo_mixer_init();
     fps = cfg.system == SYSTEM_AES ? FRAMERATE_AES : FRAMERATE_MVS;
     geo_lspc_set_palette(0);
@@ -748,6 +765,7 @@ static void menu_key(int k) {
 static void game_tick(void) {
     static unsigned pics, skipped, last_skipped;
     static double t0, e0, s0, m0, u0, p0;
+    static uint32_t w0;
     static clockid_t snd_clock;
     unsigned backlog = geo_render_backlog();
     /* More than a frame behind: leave this one undrawn, but never two in a row */
@@ -777,11 +795,11 @@ static void game_tick(void) {
                 FILE *f = fopen("/proc/self/statm", "r");
                 if (f) { if (fscanf(f, "%*d %ld", &rss) != 1) rss = 0; fclose(f); }
                 fprintf(stderr, "profile: %.1f fps | game (68000) %.1f | sound %.1f | picture %.1f (upload %.1f present %.1f) ms a "
-                    "frame, side by side | %u of 120 pictures skipped | sound waiting %u, underruns %u | %ld MB\n",
+                    "frame, side by side | %u of 120 pictures skipped | sound made %.0f a second, waiting %u, underruns %u | %ld MB\n",
                     n * 1e3 / (t1 - t0), (e1 - e0) / n, (s1 - s0) / n, (m1 - m0) / n, (t_upload - u0) / n,
-                    (t_present - p0) / n, skipped, ring_fill(&ring), ring.underruns, rss * 4 / 1024);
+                    (t_present - p0) / n, skipped, (ring.w - w0) * 1e3 / (t1 - t0), ring_fill(&ring), ring.underruns, rss * 4 / 1024);
             }
-            t0 = t1; e0 = e1; s0 = s1; m0 = m1; u0 = t_upload; p0 = t_present;
+            t0 = t1; e0 = e1; s0 = s1; m0 = m1; u0 = t_upload; p0 = t_present; w0 = ring.w;
             pics = 0; skipped = 0;
         }
     }
@@ -843,6 +861,9 @@ int main(int argc, char **argv) {
 
     emu_stop();
     cfg_save();
+#ifdef GEOLITH_TEST
+    if (getenv("GEOLITH_TEST_CARD")) adev = 0;
+#endif
     if (adev) SDL_CloseAudioDevice(adev);
     SDL_DestroyTexture(tex);
     SDL_DestroyRenderer(ren);

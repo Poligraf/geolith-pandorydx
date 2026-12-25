@@ -46,6 +46,16 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 #define SAMPLERATE_YM2610 56319
 
+#ifdef GEO_FAST
+/* The rate the chip's samples are taken to have. The default expects a frontend
+   that stretches the sound to its own clock; one that plays it as it comes
+   gives the chip's real rate */
+static unsigned ymrate = SAMPLERATE_YM2610;
+void geo_mixer_set_ymrate(unsigned rate) { ymrate = rate; }
+#undef SAMPLERATE_YM2610
+#define SAMPLERATE_YM2610 ymrate
+#endif
+
 void (*geo_mixer_output)(size_t);
 
 static int16_t *abuf = NULL; // Buffer to output resampled data into
@@ -64,6 +74,10 @@ static void geo_mixer_resamp(size_t in_ym) {
     int16_t *ybuf = geo_ymfm_get_buffer();
     spx_uint32_t insamps = in_ym;
     spx_uint32_t outsamps = samplerate / framerate;
+#ifdef GEO_FAST
+    if (ymrate != 56319) // A frame can come to one sample more than that
+        outsamps += 8;
+#endif
 
     err = speex_resampler_process_interleaved_int(resampler,
         (spx_int16_t*)ybuf, &insamps, (spx_int16_t*)abuf, &outsamps);

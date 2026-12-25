@@ -49,6 +49,9 @@ def test_buttons():
            (N, "p2", 128), (O, "p2", 0), (P, "p2", 0)]
     keys = [(420, S1, 6), (520, S2, 6)] + [(640 + 20 * i, s, 8) for i, (s, _, _) in enumerate(seq)] + at(1060, QUIT)
     r = run("buttons", keys, rom(g1))
+    x, y = span(r, 100, 400)[0], span(r, 100, 400)[-1]
+    made = (int(y["made"]) - int(x["made"])) / (int(y["frames"]) - int(x["frames"]))
+    ok(r, abs(made - 48000 / 59.185606) < 3.5, "sound for the game's speed: %.1f samples a frame, 811 wanted" % made)
     ok(r, orbits(r, 420, 470, "coin") == 1, "Start 1 puts in player 1's coin")
     ok(r, seen(r, 480, 518, "play") == {"1,0"}, "Start 1 starts player 1 (the system ROM says so)")
     ok(r, "1,1" in seen(r, 560, 1000, "play"), "Start 2 lets player 2 join")
@@ -102,12 +105,18 @@ def test_ball():
     d = (b(228)[0] - b(250)[0]) % 256
     ok(r, 30 <= d <= 50, "the joystick rolls the ball too: %d steps in 10 frames" % d)
     ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
+def test_sound():
+    r = run("sound", at(2400, QUIT), rom(g2), env={"GEOLITH_TEST_CARD": "1", "GEOLITH_PROFILE": "1"})
+    p = re.findall(r"waiting (\d+), underruns (\d+)", r["err"])
+    ok(r, len(p) > 15 and p[-1][1] == p[1][1], "a card with an exact 48000 Hz clock never runs dry in 40 s (%s)" % p[-1:])
+    f = [int(d["fill"]) for d in span(r, 900, 2300)]
+    ok(r, 600 < min(f) and max(f) < 4500, "between %d and %d samples wait" % (min(f), max(f)))
 def test_config():
     keys = at(200, [(0, S1, 10), (2, S2, 10)]) + [(230 + 10 * i, DOWN, 3) for i in range(4)] + [(275, RIGHT, 3), (290, DOWN, 3), (300, A, 3)]
     keys += [(330, SEL2, 4)] + at(420, QUIT)
     r = run("settings", keys, rom(g2))
     ok(r, "scale=1" in r["cfg"] and "frameskip=0" in r["cfg"], "picture and frame skip change and are kept: " + r["cfg"].replace("\n", " "))
     ok(r, r["rc"] == 0, "quits, code %s" % r["rc"])
-with ThreadPoolExecutor(3) as ex:
-    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball)]: f.result()
+with ThreadPoolExecutor(4) as ex:
+    for f in [ex.submit(t) for t in (test_buttons, test_menu, test_states, test_list, test_config, test_ball, test_sound)]: f.result()
 print("FAILED: %d" % len(fails) if fails else "all buttons ok"); sys.exit(bool(fails))

@@ -26,6 +26,11 @@ The video chip's writes go into a log in the order the machine made them, with a
 come out as upstream draws them although the drawing happens later. Compile with `-ffp-contract=off`: a fused multiply-add
 in the resampler would change the last bit of the sound.
 
+Upstream's mixer takes the YM2610's samples as 56319 Hz, for a front end that stretches the sound to its own clock: 800
+samples a frame. This one plays them as they come, so it gives the real rate (`geo_mixer_set_ymrate`, 55555 Hz: 811 a frame).
+
+Measured on the cabinet (Metal Slug 1 and 2, budget 16.9 ms a frame): 68000 2.5-5 ms, sound 6-7.6 ms, picture 3-9 ms.
+
 Frame skip leaves out the drawing of one picture after falling two behind, never two in a row; the game and the sound go on.
 
 ## Tests
