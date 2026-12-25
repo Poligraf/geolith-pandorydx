@@ -205,6 +205,7 @@ void geo_sound_mrom(unsigned cart);
    then comes from that thread. Only while geo_exec is not running. */
 void geo_sound_set_threaded(int threaded);
 void geo_sound_thread(void);
+void geo_sound_set_direct(int direct); // As geo_render_set_direct
 void geo_sound_stop(void);
 void geo_sound_drain_wait(void); // Until all sound logged so far is made
 #endif

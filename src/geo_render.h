@@ -28,6 +28,9 @@ void geo_render_dynfix(unsigned addr, unsigned data); // FIX tiles in RAM
    geo_lspc_set_buffer. threaded = 1: another thread calls geo_render_frame */
 void geo_render_set_threaded(int threaded);
 int geo_render_threaded(void);
+/* While the emulation is paused and the log is empty: act on entries at once
+   (state loading, reset) although the threads exist */
+void geo_render_set_direct(int direct);
 
 /* Draws the next frame into out (320 pixels a line, 264 lines), waiting for the
    emulation where needed. out = NULL: keep up with the log without drawing.

@@ -783,6 +783,7 @@ static geo_gate_t snd_out;
 static uint32_t snd_wpos = 0;
 static uint32_t snd_last = 0; // Time of the last command
 static int snd_threaded = 0;
+static int snd_direct = 0;
 static int snd_stop = 0;
 
 static void geo_sound_do(sndcmd_t c) {
@@ -806,7 +807,7 @@ static void geo_sound_do(sndcmd_t c) {
 static void geo_sound_push(uint32_t when, uint32_t what) {
     sndcmd_t c = { when, what };
     snd_last = when;
-    if (!snd_threaded) {
+    if (!snd_threaded || snd_direct) {
         geo_sound_do(c);
         return;
     }
@@ -845,6 +846,10 @@ void geo_sound_stop(void) {
         return;
     __atomic_store_n(&snd_stop, 1, __ATOMIC_RELEASE);
     geo_sound_push(0, SND_NOP);
+}
+
+void geo_sound_set_direct(int d) {
+    snd_direct = d;
 }
 
 void geo_sound_set_threaded(int t) {

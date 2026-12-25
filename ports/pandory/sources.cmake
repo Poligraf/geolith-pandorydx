@@ -1,0 +1,29 @@
+# What goes into the program, also used by the host tests (tests/build_host.sh reads this list)
+set(GEOLITH_SOURCES
+  ${ROOT}/src/geo.c
+  ${ROOT}/src/geo_cd.c
+  ${ROOT}/src/geo_cue.c
+  ${ROOT}/src/geo_disc.c
+  ${ROOT}/src/geo_lc8951.c
+  ${ROOT}/src/geo_lspc.c
+  ${ROOT}/src/geo_m68k.c
+  ${ROOT}/src/geo_memcard.c
+  ${ROOT}/src/geo_mixer.c
+  ${ROOT}/src/geo_neo.c
+  ${ROOT}/src/geo_render.c
+  ${ROOT}/src/geo_rtc.c
+  ${ROOT}/src/geo_serial.c
+  ${ROOT}/src/geo_vfs.c
+  ${ROOT}/src/geo_ymfm.c
+  ${ROOT}/src/geo_z80.c
+  ${ROOT}/src/m68k/m68kcpu.c
+  ${ROOT}/src/m68k/m68kops.c
+  ${ROOT}/src/ymfm/ymfm_adpcm.c
+  ${ROOT}/src/ymfm/ymfm_opn.c
+  ${ROOT}/src/ymfm/ymfm_ssg.c
+  ${ROOT}/deps/miniz/miniz.c
+  ${ROOT}/deps/speex/resample.c
+  ${ROOT}/ports/pandory/pandory_main.c
+  ${ROOT}/ports/pandory/pandory_crash.c
+)
+set(GEOLITH_INCLUDES ${ROOT}/src ${ROOT}/deps ${ROOT}/deps/miniz ${ROOT}/deps/dr ${ROOT}/ports/pandory)

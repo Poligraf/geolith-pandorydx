@@ -28,6 +28,7 @@ static uint32_t rpos;           // Reader's own position
 static uint32_t rlimit;         // Writer: may write below this position
 static uint32_t frames_out;
 static int threaded = 0;
+static int direct = 0;
 static int stopping = 0;
 
 // The renderer's own copy of the video chip's state
@@ -326,7 +327,10 @@ static void draw_line(unsigned scanline) {
     }
 
     if (scanline + 2 >= line_first && scanline < line_last && !nospr) {
-        sprites_line(scanline - LSPC_LINE_BUFSTART, linebuf[lbactive]);
+        // With fewer lines shown, what the last two draw would stay in the
+        // buffers and turn up in the next frame's first two
+        if (scanline + 2 < line_last || line_last >= LSPC_LINE_BORDER_BOTTOM)
+            sprites_line(scanline - LSPC_LINE_BUFSTART, linebuf[lbactive]);
         lbactive ^= 1;
     }
 
@@ -380,7 +384,7 @@ void geo_render_publish(void) {
 
 void geo_render_push(uint32_t what, uint32_t data) {
     uint32_t e = (what << 16) | (data & 0xffff);
-    if (!threaded) {
+    if (!threaded || direct) {
         entry(e);
         return;
     }
@@ -464,6 +468,7 @@ void geo_render_set_threaded(int t) {
     stopping = 0;
 }
 
+void geo_render_set_direct(int d) { direct = d; }
 int geo_render_threaded(void) { return threaded; }
 void geo_render_set_buffer(uint32_t *ptr) { vbuf = ptr; }
 void geo_render_set_sprlimit(unsigned limit) { sprlimit = limit; }

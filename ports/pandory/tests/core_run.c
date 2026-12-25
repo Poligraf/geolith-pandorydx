@@ -111,6 +111,7 @@ int main(int argc, char **argv) {
 #ifdef CORE_RUN_THREADS
     pthread_t tr, ts;
     t_v = calloc(frames, 4); t_a = calloc(frames, 4); t_n = calloc(frames, 4); t_s = calloc(frames, 4);
+    geo_render_set_lines(16, 240); /* as the port does */
     geo_render_set_threaded(1); geo_sound_set_threaded(1);
     pthread_create(&tr, 0, render_main, &frames); pthread_create(&ts, 0, sound_main, 0);
     for (int f = 0; f < frames; ++f) {
@@ -146,6 +147,22 @@ int main(int argc, char **argv) {
             }
             fclose(o);
         }
+    }
+    if (getenv("CORE_RUN_STATE") && frames > 0) { /* a state taken now, 90 frames, back, the same 90 frames again */
+        uint8_t *s = malloc(geo_state_size());
+        uint32_t keep = rs, crc[2] = { 0, 0 }, end[2];
+        memcpy(s, geo_state_save_raw(), geo_state_size());
+        for (int k = 0; k < 2; ++k) {
+            if (k) { rs = keep; geo_state_load_raw(s); }
+            for (int f = 0; f < 90; ++f) {
+                inputs(f);
+                geo_exec();
+                crc[k] = (uint32_t)mz_crc32(crc[k], (unsigned char*)(vbuf + 320 * 16), 320 * 224 * 4);
+            }
+            end[k] = (uint32_t)mz_crc32(0, geo_state_save_raw(), geo_state_size());
+        }
+        printf("state: pictures %08x %08x, end %08x %08x: %s\n", crc[0], crc[1], end[0], end[1],
+            crc[0] == crc[1] && end[0] == end[1] ? "same" : "DIFFERENT");
     }
     clock_gettime(CLOCK_MONOTONIC, &b);
     fprintf(stderr, "%s: %d frames, %.3f ms a frame\n", argv[2], abs(frames),
