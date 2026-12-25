@@ -123,6 +123,9 @@ void geo_lspc_init(void);
 void geo_lspc_shadow_wr(unsigned);
 
 void geo_lspc_run(unsigned);
+#ifdef GEO_FAST
+int geo_lspc_next_event(void);
+#endif
 
 void geo_lspc_state_load(uint8_t*);
 void geo_lspc_state_save(uint8_t*);

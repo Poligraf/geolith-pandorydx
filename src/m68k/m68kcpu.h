@@ -41,6 +41,10 @@ extern "C" {
 #include <stdint.h>
 #include <limits.h>
 
+#ifdef GEO_FAST
+#include "../geo_m68k_fast.h"
+#endif
+
 #include <setjmp.h>
 
 /* ======================================================================== */
@@ -217,7 +221,11 @@ extern "C" {
 #endif /* M68K_INT_GT_32_BIT || M68K_USE_64_BIT */
 
 /* Simulate address lines of 68k family */
+#ifdef GEO_FAST /* Always a 68000 */
+#define ADDRESS_68K(A) ((A)&0xffffff)
+#else
 #define ADDRESS_68K(A) ((A)&CPU_ADDRESS_MASK)
+#endif
 
 
 /* Shift & Rotate Macros. */

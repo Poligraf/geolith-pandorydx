@@ -38,6 +38,27 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ymfm/ymfm_opn.h"
 #include "z80/z80.h"
 
+#ifdef GEO_FAST
+#include "geo_ymfm.h"
+/* The CPU core is compiled into this file, with memory seen through a table of
+   2K pages: host address of the page minus the page's own Z80 address. */
+static uint8_t zram[SIZE_2K];
+static uintptr_t zmap[32];
+static uint8_t *zcdram = NULL; // All of the memory in CD mode
+static inline uint8_t geo_z80_rd(uint16_t addr) {
+    return *(uint8_t*)(zmap[addr >> 11] + addr);
+}
+static inline void geo_z80_wr(uint16_t addr, uint8_t data) {
+    if (zcdram)
+        zcdram[addr] = data;
+    else if (addr > 0xf7ff)
+        zram[addr & 0x07ff] = data;
+}
+#define Z80_READ_BYTE(U, A) geo_z80_rd(A)
+#define Z80_WRITE_BYTE(U, A, V) geo_z80_wr(A, V)
+#include "z80/z80.c"
+#endif
+
 static z80 z80ctx;
 
 static romdata_t *romdata = NULL;
@@ -45,8 +66,32 @@ static uint8_t *mrom = NULL;
 
 static uint8_t nmi_enabled = 0;
 static uint8_t busreq = 0;
+#ifndef GEO_FAST
 static uint8_t zram[SIZE_2K];
+#endif
 static uint32_t zbank[4];
+
+#ifdef GEO_FAST
+static void geo_z80_remap(void) {
+    uintptr_t m = (uintptr_t)mrom;
+    for (unsigned i = 0; i < 32; ++i)
+        zmap[i] = m;
+    if (ngsys.cdmode) {
+        zcdram = mrom;
+        return;
+    }
+    zcdram = NULL;
+    for (unsigned i = 16; i < 24; ++i)
+        zmap[i] = m + zbank[0] - 0x8000;
+    for (unsigned i = 24; i < 28; ++i)
+        zmap[i] = m + zbank[1] - 0xc000;
+    zmap[28] = zmap[29] = m + zbank[2] - 0xe000;
+    zmap[30] = m + zbank[3] - 0xf000;
+    zmap[31] = (uintptr_t)zram - 0xf800;
+}
+#else
+#define geo_z80_remap() ((void)0)
+#endif
 
 // Neo Geo CD has flat 64K RAM
 static uint8_t geo_z80_cd_mem_rd(void *userdata, uint16_t addr) {
@@ -146,6 +191,7 @@ static inline void geo_z80_bankswap(uint8_t bank, uint16_t port) {
             zbank[3] = ((port >> 8) & 0x7f) * SIZE_2K;
             break;
     }
+    geo_z80_remap();
 }
 
 static uint8_t geo_z80_port_rd(z80 *userdata, uint16_t port) {
@@ -237,7 +283,7 @@ void geo_z80_reset(void) {
     nmi_enabled = 0;
 
     if (ngsys.cdmode)
-        mrom = romdata->m;
+        geo_z80_set_mrom(1);
     else // Set the M ROM based on system type - AES does not have SM1 ROM
         geo_z80_set_mrom(ngsys.sys == SYSTEM_AES);
 }
@@ -271,6 +317,24 @@ int geo_z80_run(unsigned cycs) {
         return 1;
     return z80_step_n(&z80ctx, cycs);
 }
+
+#ifdef GEO_FAST
+void geo_z80_catch_up(uint32_t target, uint32_t *zcycs, uint32_t *ymcycs,
+    uint32_t *ymsamps) {
+    uint32_t zc = *zcycs, yc = *ymcycs;
+    while (zc < target) {
+        unsigned cycs = z80_step_s(&z80ctx);
+        zc += cycs * 6;
+        yc += cycs;
+        if (yc >= 72) {
+            yc -= 72;
+            *ymsamps += geo_ymfm_exec();
+        }
+    }
+    *zcycs = zc;
+    *ymcycs = yc;
+}
+#endif
 
 // Assert or clear BUSREQ
 void geo_z80_busreq(unsigned b) {
@@ -308,6 +372,7 @@ void geo_z80_clear_reset(void) {
 
 void geo_z80_set_mrom(unsigned m) {
     mrom = m ? romdata->m : romdata->sm;
+    geo_z80_remap();
 }
 
 void geo_z80_set_cd_mode(void) {
@@ -315,6 +380,7 @@ void geo_z80_set_cd_mode(void) {
     busreq = 1; // CD mode should start with busreq set
     z80ctx.read_byte = &geo_z80_cd_mem_rd;
     z80ctx.write_byte = &geo_z80_cd_mem_wr;
+    geo_z80_remap();
 }
 
 // Restore the Z80's state from external data
@@ -357,6 +423,7 @@ void geo_z80_state_load(uint8_t *st, unsigned ver) {
         busreq = geo_serial_pop8(st);
     geo_serial_popblk(zram, st, SIZE_2K);
     for (int i = 0; i < 4; ++i) zbank[i] = geo_serial_pop32(st);
+    geo_z80_remap();
 }
 
 // Export the Z80's state

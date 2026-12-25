@@ -32,6 +32,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define GEO_Z80_H
 
 int geo_z80_run(unsigned);
+#ifdef GEO_FAST
+// Run until *zcycs reaches target; both in master clock cycles
+void geo_z80_catch_up(uint32_t target, uint32_t *zcycs, uint32_t *ymcycs,
+    uint32_t *ymsamps);
+#endif
 void geo_z80_busreq(unsigned);
 void geo_z80_nmi(void);
 void geo_z80_assert_irq(unsigned);

@@ -951,6 +951,9 @@ int m68k_execute(int num_cycles)
 	/* Set our pool of clock cycles available */
 	SET_CYCLES(num_cycles);
 	m68ki_initial_cycles = num_cycles;
+#ifdef GEO_FAST
+	geo_m68k_instr_start = num_cycles;
+#endif
 
 	/* See if interrupts came in */
 	m68ki_check_interrupts();
@@ -1004,6 +1007,42 @@ int m68k_execute(int num_cycles)
 	return m68ki_initial_cycles - GET_CYCLES();
 }
 
+
+#ifdef GEO_FAST
+int geo_m68k_instr_start = 0;
+
+/* The same steps as calling m68k_execute(1) again and again: interrupts are
+   checked before every instruction. */
+void m68k_run_batch(int cycles)
+{
+	m68ki_initial_cycles = cycles;
+	SET_CYCLES(cycles);
+
+	do
+	{
+		geo_m68k_instr_start = GET_CYCLES();
+		if(__builtin_expect(CPU_INT_LEVEL > FLAG_INT_MASK, 0) ||
+			__builtin_expect(m68ki_cpu.nmi_pending, 0))
+			m68ki_check_interrupts();
+
+		if(__builtin_expect(CPU_STOPPED, 0))
+		{
+			/* One cycle at a time passes until something happens */
+			SET_CYCLES(0);
+			geo_m68k_instr_start = 1;
+			REG_PPC = REG_PC;
+			return;
+		}
+
+		REG_PPC = REG_PC;
+		REG_IR = m68ki_read_imm_16();
+		m68ki_instruction_jump_table[REG_IR]();
+		USE_CYCLES(CYC_INSTRUCTION[REG_IR]);
+	} while(GET_CYCLES() > 0);
+
+	REG_PPC = REG_PC;
+}
+#endif
 
 int m68k_cycles_run(void)
 {

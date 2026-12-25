@@ -44,6 +44,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "geo_vfs.h"
 #include "geo_ymfm.h"
 #include "geo_z80.h"
+#ifdef GEO_FAST
+#include "geo_render.h"
+#include "geo_ring.h"
+#include "m68k/m68kcpu.h"
+#endif
 
 #define DIV_M68K 2
 #define DIV_Z80 6
@@ -480,6 +485,9 @@ unsigned geo_cartram_present(void) {
 }
 
 void geo_reset(int hard) {
+#ifdef GEO_FAST
+    geo_sound_drain_wait();
+#endif
     ngsys.sound_code = 0;
     ngsys.sound_reply = 0;
     ngsys.watchdog = 0;
@@ -547,6 +555,9 @@ void geo_deinit(void) {
 
 int geo_state_load_raw(const void *sstate) {
     uint8_t *st = (uint8_t*)sstate;
+#ifdef GEO_FAST
+    geo_sound_drain_wait();
+#endif
     geo_serial_begin();
 
     uint32_t stver = 0;
@@ -613,6 +624,9 @@ int geo_state_load(const char *filename) {
 }
 
 const void* geo_state_save_raw(void) {
+#ifdef GEO_FAST
+    geo_sound_drain_wait();
+#endif
     geo_serial_begin();
     geo_serial_push32(state, state_version);
     geo_serial_push8(state, ngsys.region);
@@ -756,7 +770,223 @@ void geo_watchdog_enable(unsigned enable) {
         ngsys.watchdog = 0;
 }
 
+#ifdef GEO_FAST
+/* What the 68K asks of the sound side, in order, each with the time at which it
+   happens (master clock cycles of the current frame) */
+enum { SND_RUN, SND_WRITE, SND_MROM, SND_FRAME, SND_NOP };
+typedef struct { uint32_t when; uint32_t what; } sndcmd_t;
+#define SND_SIZE 1024
+#define SND_CHUNK (MCYC_PER_LINE * 16)
+static sndcmd_t sndq[SND_SIZE];
+static geo_gate_t snd_in __attribute__((aligned(64)));
+static geo_gate_t snd_out;
+static uint32_t snd_wpos = 0;
+static uint32_t snd_last = 0; // Time of the last command
+static int snd_threaded = 0;
+static int snd_stop = 0;
+
+static void geo_sound_do(sndcmd_t c) {
+    geo_z80_catch_up(c.when, &zcycs, &ymcycs, &ymsamps);
+    switch (c.what & 0xff) {
+        case SND_WRITE:
+            ngsys.sound_code = c.what >> 8;
+            geo_z80_nmi();
+            break;
+        case SND_MROM:
+            geo_z80_set_mrom(c.what >> 8);
+            break;
+        case SND_FRAME:
+            zcycs %= MCYC_PER_FRAME;
+            geo_mixer_output(ymsamps);
+            ymsamps = 0;
+            break;
+    }
+}
+
+static void geo_sound_push(uint32_t when, uint32_t what) {
+    sndcmd_t c = { when, what };
+    snd_last = when;
+    if (!snd_threaded) {
+        geo_sound_do(c);
+        return;
+    }
+    uint32_t out = geo_gate_get(&snd_out);
+    while (snd_wpos - out >= SND_SIZE)
+        out = geo_gate_wait(&snd_out, out, 0);
+    sndq[snd_wpos & (SND_SIZE - 1)] = c;
+    geo_gate_set(&snd_in, ++snd_wpos);
+}
+
+void geo_sound_drain_wait(void) {
+    if (!snd_threaded)
+        return;
+    uint32_t out = geo_gate_get(&snd_out);
+    while (out != snd_wpos)
+        out = geo_gate_wait(&snd_out, out, 200);
+}
+
+void geo_sound_thread(void) {
+    uint32_t pos = snd_out.val;
+    for (;;) {
+        uint32_t in = geo_gate_get(&snd_in);
+        while (in == pos)
+            in = geo_gate_wait(&snd_in, in, 0);
+        while (pos != in) {
+            geo_sound_do(sndq[pos & (SND_SIZE - 1)]);
+            geo_gate_set(&snd_out, ++pos);
+        }
+        if (__atomic_load_n(&snd_stop, __ATOMIC_ACQUIRE))
+            return;
+    }
+}
+
+void geo_sound_stop(void) {
+    if (!snd_threaded)
+        return;
+    __atomic_store_n(&snd_stop, 1, __ATOMIC_RELEASE);
+    geo_sound_push(0, SND_NOP);
+}
+
+void geo_sound_set_threaded(int t) {
+    snd_threaded = t;
+    snd_wpos = snd_in.val = snd_out.val = 0;
+    snd_stop = 0;
+}
+
+// The batch of 68K instructions being run
+static int batch = 0;       // Inside m68k_run_batch
+static int batch_done = 0;  // Cycles of it already passed on by geo_clock
+
+// Everything clocked by the 68K, after instructions of icycs cycles in total
+static void geo_clock(uint32_t cycs68k) {
+    if (!cycs68k)
+        return;
+    mcycs += cycs68k * DIV_M68K;
+    geo_watchdog_increment(cycs68k * DIV_M68K);
+    if (ngsys.sys == SYSTEM_MVS || ngsys.sys == SYSTEM_UNI)
+        geo_rtc_sync(cycs68k);
+
+    ngsys.irq2_dec = cycs68k >> 1;
+    ngsys.irq2_frags += cycs68k & 1;
+    if (ngsys.irq2_frags >= 2) {
+        ngsys.irq2_frags -= 2;
+        ++ngsys.irq2_dec;
+    }
+    if (ngsys.irq2_counter > ngsys.irq2_dec) {
+        ngsys.irq2_counter -= ngsys.irq2_dec;
+    }
+    else {
+        for (uint32_t i = 0; i < ngsys.irq2_dec; ++i) {
+            if (--ngsys.irq2_counter == 0) {
+                if (ngsys.irq2_ctrl & IRQ_TIMER_RELOAD_COUNT0)
+                    ngsys.irq2_counter += ngsys.irq2_reload;
+                if (ngsys.irq2_ctrl & IRQ_TIMER_ENABLED)
+                    geo_m68k_interrupt(irq_timer_level);
+            }
+        }
+    }
+    geo_lspc_run(cycs68k);
+}
+
+void geo_sync_68k(void) {
+    if (!batch)
+        return;
+    int now = m68ki_initial_cycles - geo_m68k_instr_start;
+    geo_clock(now - batch_done);
+    batch_done = now;
+}
+
+void geo_end_batch(void) {
+    int left = m68ki_remaining_cycles;
+    if (!batch || left <= 0)
+        return;
+    m68ki_remaining_cycles = 0;
+    m68ki_initial_cycles -= left;
+    geo_m68k_instr_start -= left;
+}
+
+// Master clock at the beginning of the current 68K instruction
+static uint32_t geo_now(void) {
+    return batch ? mcycs + (m68ki_initial_cycles - geo_m68k_instr_start -
+        batch_done) * DIV_M68K : mcycs;
+}
+
+void geo_sound_write(unsigned code) {
+    geo_sound_push(geo_now(), SND_WRITE | (code << 8));
+}
+
+void geo_sound_mrom(unsigned cart) {
+    geo_sound_push(geo_now(), SND_MROM | (cart << 8));
+}
+
+unsigned geo_sound_reply(void) {
+    geo_sound_push(geo_now(), SND_RUN);
+    geo_sound_drain_wait();
+    return ngsys.sound_reply;
+}
+
+/* The same as geo_exec below, but the 68K runs until something else has to
+   happen, instead of asking after each instruction. */
+static void geo_exec_batched(void) {
+    while (mcycs < MCYC_PER_FRAME) {
+        int total, last;
+        if (m68ki_cpu.reset_cycles) {
+            total = last = geo_m68k_run(1);
+            batch_done = 0;
+        }
+        else {
+            uint32_t n = (MCYC_PER_FRAME - mcycs + DIV_M68K - 1) / DIV_M68K;
+            uint32_t e = geo_lspc_next_event();
+            if (e < n)
+                n = e;
+            if (ngsys.irq2_counter && ngsys.irq2_counter < MCYC_PER_LINE) {
+                e = ngsys.irq2_counter * 2 - ngsys.irq2_frags;
+                if (e < n)
+                    n = e;
+            }
+            if (watchdog_enabled) {
+                e = ngsys.watchdog >= watchdog_cycs ? 1 :
+                    (watchdog_cycs - ngsys.watchdog + 1) / DIV_M68K;
+                if (e < n)
+                    n = e ? e : 1;
+            }
+            batch_done = 0;
+            batch = 1;
+            m68k_run_batch(n);
+            batch = 0;
+            total = m68ki_initial_cycles - m68ki_remaining_cycles;
+            last = geo_m68k_instr_start - m68ki_remaining_cycles;
+        }
+
+        uint32_t add = (total - batch_done) * DIV_M68K;
+        if (mcycs + add >= MCYC_PER_FRAME || (watchdog_enabled &&
+            ngsys.watchdog + add >= watchdog_cycs)) {
+            // A reset must find everything as it was before the last one
+            geo_clock(total - last - batch_done);
+            geo_sound_push(mcycs, SND_RUN);
+            geo_clock(last);
+        }
+        else {
+            geo_clock(total - batch_done);
+        }
+        if (snd_threaded && mcycs - snd_last >= SND_CHUNK)
+            geo_sound_push(mcycs, SND_RUN);
+    }
+
+    geo_sound_push(mcycs, SND_FRAME);
+    mcycs %= MCYC_PER_FRAME;
+    snd_last = 0;
+}
+#endif
+
 void geo_exec(void) {
+#ifdef GEO_FAST
+    if (!oc && !ngsys.cdmode) {
+        geo_exec_batched();
+        geo_render_push(RC_FRAME, 0);
+        return;
+    }
+#endif
     while (mcycs < MCYC_PER_FRAME) {
         icycs = geo_m68k_run(1);
         mcycs += (icycs * DIV_M68K) >> oc;
@@ -824,4 +1054,7 @@ void geo_exec(void) {
 
     if (ngsys.cdmode)
         geo_cd_frame_end();
+#ifdef GEO_FAST
+    geo_render_push(RC_FRAME, 0);
+#endif
 }

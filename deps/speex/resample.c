@@ -87,6 +87,10 @@ static void speex_free(void *ptr) {free(ptr);}
 #define M_PI 3.14159265358979323846
 #endif
 
+#if defined(__ARM_NEON) && !defined(FIXED_POINT)
+#include <arm_neon.h>
+#endif
+
 #define IMAX(a,b) ((a) > (b) ? (a) : (b))
 #define IMIN(a,b) ((a) < (b) ? (a) : (b))
 
@@ -466,7 +470,21 @@ static int resampler_basic_interpolate_single(SpeexResamplerState *st, spx_uint3
       int j;
       spx_word32_t accum[4] = {0,0,0,0};
 
+#if defined(__ARM_NEON) && !defined(FIXED_POINT)
+      /* The four sums below side by side, each in the same order (compile with
+         -ffp-contract=off to get the same rounding everywhere) */
+      {
+        float32x4_t acc = vdupq_n_f32(0.0f);
+        const spx_word16_t *tab = &st->sinc_table[4+st->oversample-offset-2];
+        const int step = st->oversample;
+        for(j=0;j<N;j++, tab+=step)
+          acc = vmlaq_n_f32(acc, vld1q_f32(tab), iptr[j]);
+        vst1q_f32(accum, acc);
+      }
+      for(j=N;j<N;j++) {
+#else
       for(j=0;j<N;j++) {
+#endif
         const spx_word16_t curr_in=iptr[j];
         accum[0] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*st->oversample-offset-2]);
         accum[1] += MULT16_16(curr_in,st->sinc_table[4+(j+1)*st->oversample-offset-1]);

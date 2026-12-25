@@ -36,20 +36,28 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "geo_m68k.h"
 #include "geo_lspc.h"
 #include "geo_serial.h"
+#ifdef GEO_FAST
+#include "geo_render.h"
+#endif
 
 #define M68K_CYC_PER_LINE 768
 
+#ifndef GEO_FAST
 static void (*geo_lspc_fixline)(void);
+#endif
 
 static lspc_t lspc;
 static romdata_t *romdata = NULL;
 
+#ifndef GEO_FAST
 static uint32_t *vbuf = NULL;
 
 // Hacks
 static unsigned sprlimit = 96; // Sprites-per-line limit
+#endif
 static unsigned skip_render; // Skip rendering during CD loading fast-forward
 
+#ifndef GEO_FAST
 // Line buffering
 static unsigned linebuf[2][LSPC_WIDTH]; // Line buffers for sprite pixels
 static unsigned lbactive = 0; // Active line buffer
@@ -63,6 +71,7 @@ static uint32_t crommask = 0;
 static uint32_t palette_normal[SIZE_8K];
 static uint32_t palette_shadow[SIZE_8K];
 static uint32_t *palette = palette_normal;
+#endif
 
 // Palette lookup tables
 static unsigned lut_normal[64];
@@ -72,6 +81,7 @@ static unsigned reg_disblspr = 0;
 static unsigned reg_disblfix = 0;
 static unsigned reg_envideo = 0;
 
+#ifndef GEO_FAST
 // Horizontal Shrink LUT -- from neogeodev
 static unsigned lut_hshrink[0x10][0x10] = {
     { 0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0 }, // (15 pixel skipped, 1 remaining)
@@ -91,6 +101,7 @@ static unsigned lut_hshrink[0x10][0x10] = {
     { 1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1 }, // (...1 pixel skipped)
     { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 }, // (no pixels skipped, full size)
 };
+#endif
 
 // Generate the "Raw" palette LUT
 static void geo_lspc_palgen_raw(void) {
@@ -279,6 +290,9 @@ static void geo_lspc_palgen_resnet(void) {
     }
 }
 
+#ifdef GEO_FAST
+#define geo_lspc_palconv(addr, data) geo_render_push(RC_PALETTE | (addr), data)
+#else
 static inline void geo_lspc_palconv(uint16_t addr, uint16_t data) {
     /* Colour Format
        =================================================
@@ -310,15 +324,24 @@ static inline void geo_lspc_palconv(uint16_t addr, uint16_t data) {
     palette_shadow[addr] = 0xff000000 |
         (lut_shadow[r] << 16) | (lut_shadow[g] << 8) | lut_shadow[b];
 }
+#endif
 
 // Set the pointer to the video buffer
 void geo_lspc_set_buffer(uint32_t *ptr) {
+#ifdef GEO_FAST
+    geo_render_set_buffer(ptr);
+#else
     vbuf = ptr;
+#endif
 }
 
 // Set the sprites-per-line limit
 void geo_lspc_set_sprlimit(unsigned limit) {
+#ifdef GEO_FAST
+    geo_render_set_sprlimit(limit);
+#else
     sprlimit = limit;
+#endif
 }
 
 void geo_lspc_set_palette(unsigned p) {
@@ -327,9 +350,16 @@ void geo_lspc_set_palette(unsigned p) {
     else // Resistor Network
         geo_lspc_palgen_resnet();
 
+#ifdef GEO_FAST
+    geo_render_drain_wait();
+    geo_render_set_luts(lut_normal, lut_shadow);
+    if (geo_romdata_ptr()->csz) // Not before a game is loaded
+        geo_render_resync(lspc.vram, lspc.palram);
+#else
     // Set output palette entries to match newly selected palette
     for (unsigned i = 0; i < (SIZE_16K >> 1); ++i)
         geo_lspc_palconv(i, lspc.palram[i]);
+#endif
 }
 
 void geo_lspc_set_skip_render(unsigned s) {
@@ -339,11 +369,17 @@ void geo_lspc_set_skip_render(unsigned s) {
 // Handle behaviour related to the Neo Geo CD REG_DISBLSPR register
 void geo_lspc_disblspr_wr(unsigned e) {
     reg_disblspr = e; // Writing non-zero disables sprite layer rendering
+#ifdef GEO_FAST
+    geo_render_push(RC_NOSPR, e ? 1 : 0);
+#endif
 }
 
 // Handle behaviour related to the Neo Geo CD REG_DISBLFIX register
 void geo_lspc_disblfix_wr(unsigned e) {
     reg_disblfix = e; // Writing non-zero disables FIX layer rendering
+#ifdef GEO_FAST
+    geo_render_push(RC_NOFIX, e ? 1 : 0);
+#endif
 }
 
 // Handle behaviour related to the Neo Geo CD REG_ENVIDEO register
@@ -353,7 +389,14 @@ void geo_lspc_envideo_wr(unsigned e) {
 
 // Perform post-load operations for C ROM
 void geo_lspc_postload(void) {
+#ifdef GEO_FAST
+    unsigned crommask = geo_calc_mask(32, romdata->csz >> 7);
+    geo_render_drain_wait();
+    geo_render_set_crom(crommask);
+    geo_render_resync(lspc.vram, lspc.palram);
+#else
     crommask = geo_calc_mask(32, romdata->csz >> 7);
+#endif
 }
 
 /* VRAM Memory Map
@@ -380,6 +423,7 @@ void geo_lspc_postload(void) {
    ------------------------------------------------------------------
 */
 
+#ifndef GEO_FAST
 // Return the backdrop colour -- the last value in the active palette bank
 static inline uint32_t geo_lspc_backdrop(void) {
     return palette[(lspc.palbank * SIZE_4K) + 4095];
@@ -396,6 +440,7 @@ static inline void geo_lspc_bdsprline(void) {
         lb[p] = 0;
     }
 }
+#endif
 
 // Read half of a a palette RAM entry from the active bank
 uint8_t geo_lspc_palram_rd08(uint32_t addr) {
@@ -429,6 +474,10 @@ void geo_lspc_palram_wr08(uint32_t addr, uint8_t data) {
 // Write a value to the active bank of palette RAM
 void geo_lspc_palram_wr16(uint32_t addr, uint16_t data) {
     addr >>= 1; // The address should access 16-bit values rather than bytes
+#ifdef GEO_FAST
+    if (lspc.palram[(addr & 0x0fff) + (lspc.palbank * SIZE_4K)] == data)
+        return;
+#endif
     lspc.palram[(addr & 0x0fff) + (lspc.palbank * SIZE_4K)] = data;
     geo_lspc_palconv((addr & 0x0fff) + (lspc.palbank * SIZE_4K), data);
 }
@@ -436,6 +485,9 @@ void geo_lspc_palram_wr16(uint32_t addr, uint16_t data) {
 // Set the active palette bank
 void geo_lspc_palram_bank(unsigned bank) {
     lspc.palbank = bank;
+#ifdef GEO_FAST
+    geo_render_push(RC_PALBANK, bank);
+#endif
 }
 
 // Write the VRAM Address to work with
@@ -452,8 +504,15 @@ uint16_t geo_lspc_vram_rd(void) {
 // Write to VRAM
 void geo_lspc_vram_wr(uint16_t data) {
     // Writing beyond the boundary is not a winning endeavour
+#ifdef GEO_FAST
+    if (lspc.vramaddr < 0x8800 && lspc.vram[lspc.vramaddr] != data) {
+        lspc.vram[lspc.vramaddr] = data;
+        geo_render_push(lspc.vramaddr, data);
+    }
+#else
     if (lspc.vramaddr < 0x8800)
         lspc.vram[lspc.vramaddr] = data; // Perform the write
+#endif
 
     // Apply the modulo after the write, wrapping within the correct bank
     lspc.vramaddr = ((lspc.vramaddr + lspc.vrammod) & 0x7fff) | lspc.vrambank;
@@ -489,6 +548,12 @@ void geo_lspc_mode_wr(uint16_t data) {
        Bits 0-2:  Unused
     */
     lspc.aa_reload = (data >> 8);
+#ifdef GEO_FAST
+    // Two of the registers below run on the clock: bring them up to date
+    geo_sync_68k();
+    if (lspc.aa_disable != (data & 0x08))
+        geo_render_push(RC_AAOFF, data & 0x08);
+#endif
     lspc.aa_disable = data & 0x08;
 
     /* When the "Timer IRQ Reload at VBLANK" bit is freshly set during the
@@ -502,12 +567,19 @@ void geo_lspc_mode_wr(uint16_t data) {
         lspc.scanline >= LSPC_LINE_BORDER_BOTTOM) {
         ngsys.irq2_counter = ngsys.irq2_reload;
     }
+#ifdef GEO_FAST
+    geo_end_batch();
+#endif
 }
 
 // Write to REG_SHADOW
 void geo_lspc_shadow_wr(unsigned s) {
     lspc.shadow = s;
+#ifdef GEO_FAST
+    geo_render_push(RC_SHADOW, s ? 1 : 0);
+#else
     palette = s ? palette_shadow : palette_normal;
+#endif
 }
 
 void geo_lspc_init(void) {
@@ -527,10 +599,18 @@ void geo_lspc_init(void) {
     reg_envideo = 0;
 
     geo_lspc_shadow_wr(0);
+#ifdef GEO_FAST
+    geo_render_push(RC_PALBANK, 0);
+    geo_render_push(RC_AACOUNT, 0);
+    geo_render_push(RC_AAOFF, 0);
+    geo_render_push(RC_NOSPR, 0);
+    geo_render_push(RC_NOFIX, 0);
+#endif
 
     romdata = geo_romdata_ptr();
 }
 
+#ifndef GEO_FAST
 // No Fix Layer Banking (Default)
 static void geo_lspc_fixline_default(void) {
     /* The "fix map" is located in VRAM from 0x7000 to 0x74ff. Each map entry
@@ -692,6 +772,17 @@ static void geo_lspc_fixline_tile(void) {
     }
 }
 
+#endif
+
+#ifdef GEO_FAST
+void geo_lspc_set_fix(unsigned f) {
+    geo_render_push(RC_FIX, f);
+}
+
+void geo_lspc_set_fix_banksw(unsigned f) {
+    geo_render_push(RC_FIXBANK, f);
+}
+#else
 // Set the active Fix ROM
 void geo_lspc_set_fix(unsigned f) {
     switch (f) {
@@ -961,6 +1052,7 @@ static inline void geo_lspc_sprcalc(void) {
     // Flip the active line buffer once this one has been filled with new data
     lbactive ^= 1;
 }
+#endif
 
 static inline void geo_lspc_aa(void) {
     /* An internal 8-bit timer is ticked down each frame. When it underflows,
@@ -971,6 +1063,9 @@ static inline void geo_lspc_aa(void) {
     if (--lspc.aa_timer == 0xff) {
         lspc.aa_counter = (lspc.aa_counter + 1) & 0x07;
         lspc.aa_timer = lspc.aa_reload;
+#ifdef GEO_FAST
+        geo_render_push(RC_AACOUNT, lspc.aa_counter);
+#endif
     }
 }
 
@@ -978,6 +1073,11 @@ static void geo_lspc_scanline(void) {
     if (ngsys.cdmode && (!reg_envideo || skip_render))
         return;
 
+#ifdef GEO_FAST
+    if (lspc.scanline >= LSPC_LINE_BUFSTART &&
+        lspc.scanline < LSPC_LINE_BORDER_BOTTOM)
+        geo_render_push(RC_LINE, lspc.scanline);
+#else
     if (lspc.scanline >= LSPC_LINE_BORDER_TOP &&
         lspc.scanline < LSPC_LINE_BORDER_BOTTOM) {
         geo_lspc_bdsprline();
@@ -991,7 +1091,24 @@ static void geo_lspc_scanline(void) {
         if (!reg_disblspr)
             geo_lspc_sprcalc();
     }
+#endif
 }
+
+#ifdef GEO_FAST
+/* 68K cycles until geo_lspc_run has something to do: the positions within a
+   line are those tested there. */
+int geo_lspc_next_event(void) {
+    unsigned c = lspc.cyc;
+    if (c <= 29 && (lspc.scanline == LSPC_LINE_BORDER_TOP ||
+        lspc.scanline == LSPC_LINE_BORDER_BOTTOM + 1))
+        return 30 - c;
+    if (c <= 573)
+        return 574 - c;
+    if (c <= 712)
+        return 713 - c;
+    return M68K_CYC_PER_LINE + 30 - c;
+}
+#endif
 
 void geo_lspc_run(unsigned cycs) {
     /* Timing of events which occur during a scanline is not perfect.
@@ -1061,9 +1178,17 @@ void geo_lspc_state_load(uint8_t *st) {
     lspc.scanline = geo_serial_pop32(st);
     lspc.cyc = geo_serial_pop32(st);
 
+#ifdef GEO_FAST
+    geo_render_push(RC_PALBANK, lspc.palbank);
+    geo_render_push(RC_AACOUNT, lspc.aa_counter);
+    geo_render_push(RC_AAOFF, lspc.aa_disable);
+    geo_render_drain_wait();
+    geo_render_resync(lspc.vram, lspc.palram);
+#else
     // Restore the output palette
     for (unsigned i = 0; i < (SIZE_16K >> 1); ++i)
         geo_lspc_palconv(i, lspc.palram[i]);
+#endif
 }
 
 void geo_lspc_state_save(uint8_t *st) {

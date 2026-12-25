@@ -192,6 +192,22 @@ int geo_savedata_save(unsigned, const char*);
 unsigned geo_cartram_present(void);
 
 void geo_exec(void);
+#ifdef GEO_FAST
+/* Called by register handlers in the middle of a 68K instruction */
+void geo_sync_68k(void);    // Clock everything but the Z80 to its beginning
+void geo_end_batch(void);   // Look for the next event after it
+void geo_sound_write(unsigned code);
+unsigned geo_sound_reply(void);
+void geo_sound_mrom(unsigned cart);
+
+/* Sound CPU, sound chip and resampler on a thread of their own: it calls
+   geo_sound_thread, which returns after geo_sound_stop. The audio callback
+   then comes from that thread. Only while geo_exec is not running. */
+void geo_sound_set_threaded(int threaded);
+void geo_sound_thread(void);
+void geo_sound_stop(void);
+void geo_sound_drain_wait(void); // Until all sound logged so far is made
+#endif
 void geo_init(void);
 void geo_deinit(void);
 void geo_reset(int);

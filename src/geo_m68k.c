@@ -39,14 +39,35 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "geo_lspc.h"
 #include "geo_m68k.h"
 #include "geo_rtc.h"
+#ifdef GEO_FAST
+#include <string.h>
+#include "geo_render.h"
+#endif
 #include "geo_serial.h"
 #include "geo_z80.h"
 
 // Memory map dispatch function pointers (for CD vs cartridge mode)
+#ifdef GEO_FAST
+#define m68k_read_8_fn   geo_m68k_read_8_fn
+#define m68k_read_16_fn  geo_m68k_read_16_fn
+#define m68k_write_8_fn  geo_m68k_write_8_fn
+#define m68k_write_16_fn geo_m68k_write_16_fn
+unsigned (*m68k_read_8_fn)(unsigned);
+unsigned (*m68k_read_16_fn)(unsigned);
+void (*m68k_write_8_fn)(unsigned, unsigned);
+void (*m68k_write_16_fn)(unsigned, unsigned);
+uintptr_t geo_m68k_rmap[256];
+uintptr_t geo_m68k_wmap[256];
+static void geo_m68k_remap(void);
+// Never changes the length of an instruction, except STOP: geo_m68k_waits
+#define m68k_modify_timeslice(cycs) ((void)0)
+#else
 static unsigned (*m68k_read_8_fn)(unsigned);
 static unsigned (*m68k_read_16_fn)(unsigned);
 static void (*m68k_write_8_fn)(unsigned, unsigned);
 static void (*m68k_write_16_fn)(unsigned, unsigned);
+#define geo_m68k_remap() ((void)0)
+#endif
 
 // Forward declarations of cartridge mode memory handlers
 static unsigned geo_m68k_cart_read_8(unsigned address);
@@ -727,6 +748,9 @@ static void geo_m68k_write_banksw_16_kof10th(uint32_t addr, uint16_t data) {
             // Ignore the top byte and swap the 0th and 5th bits
             dynfix[(addr >> 1) & 0x1ffff] =
                 (data & 0xde) | ((data & 0x01) << 5) | ((data & 0x20) >> 5);
+#ifdef GEO_FAST
+            geo_render_dynfix((addr >> 1) & 0x1ffff, dynfix[(addr >> 1) & 0x1ffff]);
+#endif
         }
         else {
             write16be(ngsys.extram, addr & 0x1ffff, data);
@@ -830,7 +854,11 @@ static unsigned geo_m68k_cart_read_8(unsigned address) {
                 return geo_input_sys_cb[2]() & ~0x40; // Active Low
             }
             case 0x320000: { // REG_SOUND
+#ifdef GEO_FAST
+                return geo_sound_reply();
+#else
                 return ngsys.sound_reply; // Z80 Reply Code
+#endif
             }
             case 0x320001: { // REG_STATUS_A
                 /* Bit 7:    RTC Data Bit
@@ -845,6 +873,9 @@ static unsigned geo_m68k_cart_read_8(unsigned address) {
                    Note: Universe BIOS on AES hardware requires bits 3 and 4
                          to be unset.
                 */
+#ifdef GEO_FAST
+                geo_sync_68k();
+#endif
                 return geo_input_sys_cb[0]() | (geo_rtc_rd() << 6);
             }
             case 0x340000: { // REG_P2CNT
@@ -990,18 +1021,32 @@ static void geo_m68k_cart_write_8(unsigned address, unsigned value) {
     }
     else if (address < 0x300000) { // Switchable 1M Program ROM Bank
         m68k_modify_timeslice(1);
+#ifdef GEO_FAST
+        uint32_t bank = banksw_addr, prot = protreg;
         geo_m68k_write_banksw_8(address, value);
+        if (bank != banksw_addr || prot != protreg)
+            geo_m68k_remap();
+#else
+        geo_m68k_write_banksw_8(address, value);
+#endif
     }
     else if (address < 0x400000) { // Memory Mapped Registers
         switch (address) {
             // Writes to 0x300001 reset watchdog timer via DOGE pin
             case 0x300001: {
+#ifdef GEO_FAST
+                geo_sync_68k();
+#endif
                 geo_watchdog_reset();
                 return;
             }
             case 0x320000: { // REG_SOUND
+#ifdef GEO_FAST
+                geo_sound_write(value & 0xff);
+#else
                 ngsys.sound_code = value & 0xff;
                 geo_z80_nmi();
+#endif
                 return;
             }
             case 0x380001: { // REG_POUTPUT
@@ -1025,6 +1070,9 @@ static void geo_m68k_cart_write_8(unsigned address, unsigned value) {
                 return;
             }
             case 0x380051: { // REG_RTCCTRL
+#ifdef GEO_FAST
+                geo_sync_68k();
+#endif
                 if (geo_get_system())
                     geo_rtc_wr(value & 0x07);
                 return;
@@ -1048,6 +1096,7 @@ static void geo_m68k_cart_write_8(unsigned address, unsigned value) {
             }
             case 0x3a0003: { // REG_SWPBIOS
                 vectable = VECTOR_TABLE_BIOS;
+                geo_m68k_remap();
                 geo_log(GEO_LOG_DBG, "Selected BIOS vector table\n");
                 return;
             }
@@ -1068,7 +1117,11 @@ static void geo_m68k_cart_write_8(unsigned address, unsigned value) {
             }
             case 0x3a000b: { // REG_BRDFIX
                 reg_crtfix = 0;
+#ifdef GEO_FAST
+                geo_sound_mrom(0);
+#else
                 geo_z80_set_mrom(0);
+#endif
                 geo_lspc_set_fix(LSPC_FIX_BOARD);
                 return;
             }
@@ -1087,6 +1140,7 @@ static void geo_m68k_cart_write_8(unsigned address, unsigned value) {
             }
             case 0x3a0013: { // REG_SWPROM
                 vectable = VECTOR_TABLE_CART;
+                geo_m68k_remap();
                 geo_log(GEO_LOG_DBG, "Selected Cartridge vector table\n");
                 return;
             }
@@ -1107,7 +1161,11 @@ static void geo_m68k_cart_write_8(unsigned address, unsigned value) {
             }
             case 0x3a001b: { // REG_CRTFIX
                 reg_crtfix = 1;
+#ifdef GEO_FAST
+                geo_sound_mrom(1);
+#else
                 geo_z80_set_mrom(1);
+#endif
                 geo_lspc_set_fix(LSPC_FIX_CART);
                 return;
             }
@@ -1167,13 +1225,24 @@ static void geo_m68k_cart_write_16(unsigned address, unsigned value) {
     }
     else if (address < 0x300000) { // Switchable 1M Program ROM Bank
         m68k_modify_timeslice(1);
+#ifdef GEO_FAST
+        uint32_t bank = banksw_addr, prot = protreg;
         geo_m68k_write_banksw_16(address, value);
+        if (bank != banksw_addr || prot != protreg)
+            geo_m68k_remap();
+#else
+        geo_m68k_write_banksw_16(address, value);
+#endif
     }
     else if (address < 0x400000) { // Memory Mapped Registers
         switch (address) {
             case 0x320000: { // REG_SOUND
+#ifdef GEO_FAST
+                geo_sound_write((value >> 8) & 0xff);
+#else
                 ngsys.sound_code = (value >> 8) & 0xff; // Use the upper byte
                 geo_z80_nmi();
+#endif
                 return;
             }
             case 0x3c0000: { // REG_VRAMADDR
@@ -1202,8 +1271,13 @@ static void geo_m68k_cart_write_16(unsigned address, unsigned value) {
                     (ngsys.irq2_reload & 0xffff0000) | (value & 0xffff);
 
                 // Reload counter when REG_TIMERLOW is written
-                if (ngsys.irq2_ctrl & IRQ_TIMER_RELOAD_WRITE)
+                if (ngsys.irq2_ctrl & IRQ_TIMER_RELOAD_WRITE) {
+#ifdef GEO_FAST
+                    geo_sync_68k();
+                    geo_end_batch();
+#endif
                     ngsys.irq2_counter = ngsys.irq2_reload;
+                }
 
                 return;
             }
@@ -1250,6 +1324,64 @@ static void geo_m68k_cart_write_16(unsigned address, unsigned value) {
     }
 }
 
+#ifdef GEO_FAST
+int geo_m68k_is_cd(void) {
+    return ngsys.cdmode;
+}
+
+int geo_m68k_waits(unsigned address, int write) {
+    if (address < 0x100000)
+        return !write;
+    if (address < 0x200000)
+        return write;
+    if (address < 0x300000)
+        return 1;
+    return address >= 0x800000 && address < 0xc00000 ? 2 : 0;
+}
+
+/* Point the page table at everything that is plain memory at this moment. The
+   functions above stay in charge of pages holding a special address. */
+static void geo_m68k_remap(void) {
+    uint16_t slow = 0; // Pages of the switchable bank
+    unsigned fixed = 16;
+    uintptr_t p = (uintptr_t)romdata->p;
+    uintptr_t *r = geo_m68k_rmap, *w = geo_m68k_wmap;
+
+    memset(geo_m68k_rmap, 0, sizeof(geo_m68k_rmap));
+    memset(geo_m68k_wmap, 0, sizeof(geo_m68k_wmap));
+    if (ngsys.cdmode || !romdata->p || !romdata->b)
+        return;
+
+    switch (boardtype) {
+        case BOARD_LINKABLE: slow = 0x0001; break;
+        case BOARD_CT0: slow = 0x8029; break;
+        case BOARD_SMA:
+            slow = 0x8000 | (1 << ((sma_prn_addr[0] >> 16) & 15)) |
+                (1 << ((sma_prn_addr[1] >> 16) & 15));
+            break;
+        case BOARD_KOF10TH: fixed = 14; p += protreg; // Fall through
+        case BOARD_PVC: case BOARD_KF2K3BL: case BOARD_KF2K3BLA:
+        case BOARD_MSLUGX: slow = 0x8000; break;
+        case BOARD_BREZZASOFT: slow = 0xffff; break;
+    }
+
+    for (unsigned i = vectable == VECTOR_TABLE_CART ? 0 : 1; i < fixed; ++i)
+        r[i] = p;
+    if (boardtype == BOARD_KF2K3BL)
+        r[0x05] = 0;
+
+    for (unsigned i = 0; i < 16; ++i) {
+        r[0x10 + i] = w[0x10 + i] = (uintptr_t)ram - ((0x10 + i) << 16);
+        if (!(slow & (1 << i)))
+            r[0x20 + i] = (uintptr_t)romdata->p + banksw_addr - 0x200000;
+        if (romdata->bsz >= 0x20000)
+            r[0xc0 + i] = (uintptr_t)romdata->b - ((0xc0 + (i & ~1)) << 16);
+        r[0xd0 + i] = (uintptr_t)ngsys.nvram - ((0xd0 + i) << 16);
+    }
+}
+#endif
+
+#ifndef GEO_FAST
 // Musashi global memory access functions
 unsigned m68k_read_memory_8(unsigned address) {
     return m68k_read_8_fn(address);
@@ -1276,6 +1408,7 @@ void m68k_write_memory_32(unsigned address, unsigned value) {
     m68k_write_16_fn(address, value >> 16);
     m68k_write_16_fn(address + 2, value & 0xffff);
 }
+#endif
 
 void geo_m68k_reset(void) {
     /* Vector table MUST be set to BIOS before pulsing reset to ensure the
@@ -1293,6 +1426,7 @@ void geo_m68k_reset(void) {
         banksw_addr = 0x100000;
     else
         banksw_addr = 0;
+    geo_m68k_remap();
 }
 
 void geo_m68k_set_memmap_cart(void) {
@@ -1540,7 +1674,12 @@ void geo_m68k_state_load(uint8_t *st) {
     else if (boardtype == BOARD_KOF10TH) {
         geo_serial_popblk(dynfix, st, SIZE_128K);
         geo_serial_popblk(ngsys.extram, st, SIZE_128K);
+#ifdef GEO_FAST
+        for (unsigned i = 0; i < SIZE_128K; ++i)
+            geo_render_dynfix(i, dynfix[i]);
+#endif
     }
+    geo_m68k_remap();
 }
 
 void geo_m68k_state_save(uint8_t *st) {

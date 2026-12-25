@@ -31232,6 +31232,24 @@ static void m68k_op_stop(void)
 	{
 		unsigned new_sr = OPER_I_16();
 		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
+#ifdef GEO_FAST
+		if(!geo_m68k_is_cd())
+		{
+			/* What the lines below make of a counter that starts at one
+			   cycle and has the wait states added */
+			int w = geo_m68k_waits(ADDRESS_68K(REG_PC-4), 0) +
+				geo_m68k_waits(ADDRESS_68K(REG_PC-2), 0);
+			int v;
+			CPU_STOPPED |= STOP_LEVEL_STOP;
+			m68ki_set_sr(new_sr);
+			if(!CPU_STOPPED) /* Interrupted: stack frame and vector */
+				w += 3 * geo_m68k_waits(ADDRESS_68K(REG_SP), 1) + 2;
+			v = 1 + w - (geo_m68k_instr_start - m68ki_remaining_cycles);
+			v = v >= 4 ? 4 : v % 4;
+			m68ki_remaining_cycles = geo_m68k_instr_start - (1 + w - v);
+			return;
+		}
+#endif
 		CPU_STOPPED |= STOP_LEVEL_STOP;
 		m68ki_set_sr(new_sr);
 		if(m68ki_remaining_cycles >= CYC_INSTRUCTION[REG_IR])
