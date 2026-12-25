@@ -11,4 +11,7 @@ cmake -S "$HERE" -B "$OUT" -DCMAKE_TOOLCHAIN_FILE="$HERE/linaro_armhf.cmake" -DG
     -DGEOLITH_SDL2_INCLUDE="$SDL" -DCMAKE_BUILD_TYPE=Release $CC_OPT
 cmake --build "$OUT" --target geolith -j 6
 "$SDK/existing_toolchain_gcc_6.3.1_linaro/bin/arm-linux-gnueabihf-strip" -o "$OUT/geolith.stripped" "$OUT/geolith"
+if "$SDK/existing_toolchain_gcc_6.3.1_linaro/bin/arm-linux-gnueabihf-readelf" -d "$OUT/geolith.stripped" | grep -E "R(UN)?PATH"; then
+    echo "a library path of this machine is in the program" >&2; exit 1
+fi
 echo "built $OUT/geolith.stripped"

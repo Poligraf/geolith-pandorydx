@@ -1,7 +1,8 @@
 # Geolith for the Pandory DX: the emulator with GEO_FAST and the SDL2 front end. See README.md; build.sh runs this.
 cmake_minimum_required(VERSION 3.10)
-set(CMAKE_SKIP_RPATH TRUE) # no path of the build machine in the program
 project(geolith_pandory C)
+# No path of the build machine in the program. After project(), which drops it on a first configure
+set(CMAKE_SKIP_RPATH TRUE)
 get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
 set(GEOLITH_SDL2_INCLUDE "" CACHE PATH "SDL 2.0.7 include folder (contains SDL.h)")
 set(PDX_LIBS ${GEOLITH_PANDORY_SDK}/libraries_from_pandoradx)
