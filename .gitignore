@@ -3,3 +3,13 @@
 *.dylib
 geolith/
 objs/
+
+# Pandory DX port
+build/
+.lithogen/
+*.neo
+*.zip
+*.orig
+*.rej
+__pycache__/
+*.gcda

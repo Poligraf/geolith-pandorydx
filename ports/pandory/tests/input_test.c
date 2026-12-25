@@ -91,6 +91,10 @@ static void ringt(void) {
     }
     CHECK(!wrong && !q.underruns && !q.dropped, "ring: %d wrong", wrong);
     ring_pull(&q, out, 512, 0); CHECK(q.underruns == 1, "underrun counted");
+    q.refill = 1500; ring_push(&q, in, 700); ring_pull(&q, out, 512, 0);
+    CHECK(q.underruns == 1 && ring_fill(&q) >= 700, "waits for more after running dry");
+    ring_push(&q, in, 811); r = ring_fill(&q); ring_pull(&q, out, 512, 0);
+    CHECK(ring_fill(&q) == r - 512 && !q.dry, "goes on once refilled");
     CHECK(pace_period(10, 2300, 2300) == 10 && pace_period(10, 9999, 2300) < 10.051 && pace_period(10, 4000, 2300) > 10 && pace_period(10, 0, 2300) == 9.95, "pace");
 }
 /* A sound card up to 300 ppm off the clock, 512 samples at a time, frames that end a little late now and then: it must

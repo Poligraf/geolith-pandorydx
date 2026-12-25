@@ -175,7 +175,7 @@ static void screen_begin(int over_game) {
 static void screen_show(void) { display_show(screen, PIC_W * 4); }
 
 /* ---- sound ------------------------------------------------------------------------------------------------------ */
-static ring_t ring;
+static ring_t ring = { .refill = FILL * 3 / 4 };
 static SDL_AudioDeviceID adev;
 static int16_t mixbuf[4096];
 static volatile int quiet = 1; /* no game running: an empty ring is no underrun */
@@ -193,6 +193,9 @@ static void audio_open(void) {
         }
         SDL_zero(want);
         want.freq = RATE; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 512; want.callback = audio_cb;
+#ifdef GEOLITH_TEST
+        if (getenv("GEOLITH_TEST_BUFFER")) want.samples = atoi(getenv("GEOLITH_TEST_BUFFER"));
+#endif
         /* Nothing may differ but the buffer: SDL converts */
         adev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
         if (adev) {

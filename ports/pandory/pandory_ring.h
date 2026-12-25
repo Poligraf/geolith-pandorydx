@@ -10,6 +10,8 @@ typedef struct {
     uint32_t w, r;          /* frames */
     uint32_t underruns, dropped;
     int16_t last[2];
+    uint32_t refill;        /* after running dry, wait for this many: one short gap, not seconds of crackle */
+    int dry;
 } ring_t;
 
 static inline uint32_t ring_fill(ring_t *q) {
@@ -28,13 +30,17 @@ static inline void ring_push(ring_t *q, const int16_t *s, uint32_t n) {
     __atomic_store_n(&q->w, w, __ATOMIC_RELEASE);
 }
 static inline void ring_pull(ring_t *q, int16_t *out, uint32_t n, int quiet) {
-    uint32_t r = q->r, have = __atomic_load_n(&q->w, __ATOMIC_ACQUIRE) - r, k = have < n ? have : n, i;
+    uint32_t r = q->r, have = __atomic_load_n(&q->w, __ATOMIC_ACQUIRE) - r, k, i;
+    if (q->dry && have < q->refill)
+        have = 0;
+    k = have < n ? have : n;
     for (i = 0; i < k; ++i, ++r) {
         out[i * 2] = q->last[0] = q->buf[(r % RING_FRAMES) * 2];
         out[i * 2 + 1] = q->last[1] = q->buf[(r % RING_FRAMES) * 2 + 1];
     }
-    if (k < n && !quiet)
+    if (k < n && !quiet && !q->dry)
         __atomic_fetch_add(&q->underruns, 1, __ATOMIC_RELAXED);
+    q->dry = k < n;
     for (; i < n; ++i) { /* Nothing left: fade out instead of a click */
         out[i * 2] = q->last[0] = q->last[0] * 63 / 64;
         out[i * 2 + 1] = q->last[1] = q->last[1] * 63 / 64;
