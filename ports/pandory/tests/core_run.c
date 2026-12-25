@@ -123,6 +123,7 @@ int main(int argc, char **argv) {
         geo_exec();
         if (f % 60 == 59) t_s[f] = (uint32_t)mz_crc32(0, geo_state_save_raw(), geo_state_size());
     }
+    geo_state_save_raw(); /* waits for the sound of the last frames; stopping drops what is still queued */
     pthread_join(tr, 0); geo_sound_stop(); pthread_join(ts, 0);
     for (int f = 0; f < frames; ++f) {
         printf("%d v%08x a%08x/%u", f, t_v[f], t_a[f], t_n[f]);
